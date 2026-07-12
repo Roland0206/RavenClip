@@ -275,12 +275,22 @@ class SlideoutController { // swiftlint:disable:this type_body_length
       }
       context.duration = Self.animationDuration
 
-      var newFrame = NSRect(
-        origin: previewAnimationOrigin(window: window, newSize: newSize),
-        size: newSize
-      )
-      if let visibleFrame {
-        newFrame = clampedFrame(newFrame, to: visibleFrame)
+      let newFrame: NSRect
+      if Defaults[.popupDisplayMode] == .sidebar, let visibleFrame {
+        newFrame = Defaults[.sidebarPosition].frame(
+          contentSize: newSize,
+          visibleFrame: visibleFrame,
+          size: Defaults[.sidebarSize]
+        )
+      } else {
+        var frame = NSRect(
+          origin: previewAnimationOrigin(window: window, newSize: newSize),
+          size: newSize
+        )
+        if let visibleFrame {
+          frame = clampedFrame(frame, to: visibleFrame)
+        }
+        newFrame = frame
       }
       window.animator().setFrame(newFrame, display: true)
     }
