@@ -1,12 +1,22 @@
 import Defaults
 import SwiftUI
 
+private extension NSRect {
+  func isApproximatelyEqual(to frame: NSRect) -> Bool {
+    abs(origin.x - frame.origin.x) < 1 &&
+      abs(origin.y - frame.origin.y) < 1 &&
+      abs(size.width - frame.size.width) < 1 &&
+      abs(size.height - frame.size.height) < 1
+  }
+}
+
 // An NSPanel subclass that implements floating panel traits.
 // https://stackoverflow.com/questions/46023769/how-to-show-a-window-without-stealing-focus-on-macos
 class FloatingPanel<Content: View>: NSPanel, NSWindowDelegate {
   var isPresented: Bool = false
   var statusBarButton: NSStatusBarButton?
   let onClose: () -> Void
+  private var shouldResizeWithoutAnimation = false
 
   override var isMovable: Bool {
     get { Defaults[.popupDisplayMode] == .dialog && Defaults[.popupPosition] != .statusItem }
@@ -72,8 +82,10 @@ class FloatingPanel<Content: View>: NSPanel, NSWindowDelegate {
   }
 
   func open(height: CGFloat, at popupPosition: PopupPosition = Defaults[.popupPosition]) {
+    shouldResizeWithoutAnimation = true
+
     if let sidebarFrame = frameForSidebar(height: height) {
-      setFrame(sidebarFrame, display: true)
+      setFrame(sidebarFrame, display: false)
     } else {
       let size = dialogSize(height: height)
       setContentSize(size)
@@ -126,22 +138,43 @@ class FloatingPanel<Content: View>: NSPanel, NSWindowDelegate {
   }
 
   func verticallyResize(to newHeight: CGFloat) {
-    let newFrame: NSRect
+    let newFrame = verticalResizeFrame(to: newHeight)
 
-    if let sidebarFrame = frameForSidebar(height: newHeight) {
-      newFrame = sidebarFrame
-    } else {
-      var newSize = frame.size
-      newSize.height = newHeight
-      var newOrigin = frame.origin
-      newOrigin.y += (frame.height - newSize.height)
-      newFrame = NSRect(origin: newOrigin, size: newSize)
+    guard needsVerticalResize(to: newHeight) else {
+      markInitialResizeHandled()
+      return
+    }
+
+    guard !shouldResizeWithoutAnimation else {
+      shouldResizeWithoutAnimation = false
+      setFrame(newFrame, display: true)
+      return
     }
 
     NSAnimationContext.runAnimationGroup { (context) in
       context.duration = 0.2
       animator().setFrame(newFrame, display: true)
     }
+  }
+
+  func needsVerticalResize(to newHeight: CGFloat) -> Bool {
+    !frame.isApproximatelyEqual(to: verticalResizeFrame(to: newHeight))
+  }
+
+  func markInitialResizeHandled() {
+    shouldResizeWithoutAnimation = false
+  }
+
+  private func verticalResizeFrame(to newHeight: CGFloat) -> NSRect {
+    if let sidebarFrame = frameForSidebar(height: newHeight) {
+      return sidebarFrame
+    }
+
+    var newSize = frame.size
+    newSize.height = newHeight
+    var newOrigin = frame.origin
+    newOrigin.y += (frame.height - newSize.height)
+    return NSRect(origin: newOrigin, size: newSize)
   }
 
   func determinePreviewPlacement() {

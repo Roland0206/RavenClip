@@ -106,7 +106,19 @@ class Popup {
 
   func resize(height: CGFloat) {
     self.height = height + headerHeight + extraTopHeight + extraBottomHeight + footerHeight
-    AppState.shared.appDelegate?.panel.verticallyResize(to: preferredHeight(for: self.height))
+    let preferredHeight = preferredHeight(for: self.height)
+    guard let panel = AppState.shared.appDelegate?.panel else {
+      needsResize = false
+      return
+    }
+
+    guard panel.needsVerticalResize(to: preferredHeight) else {
+      panel.markInitialResizeHandled()
+      needsResize = false
+      return
+    }
+
+    panel.verticallyResize(to: preferredHeight)
     needsResize = false
   }
 
