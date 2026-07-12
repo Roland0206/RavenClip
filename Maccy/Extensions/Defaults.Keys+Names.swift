@@ -90,7 +90,7 @@ extension Defaults.Keys {
   static let popupPosition = Key<PopupPosition>("popupPosition", default: .cursor)
   static let popupRecentPageSize = Key<Int>("popupRecentPageSize", default: 200)
   static let popupScreen = Key<Int>("popupScreen", default: 0)
-  static let previewDelay = Key<Int>("previewDelay", default: 1500)
+  static let previewDelay = Key<Int>("previewDelay", default: 200)
   static let autoOpenPreview = Key<Bool>("autoOpenPreview", default: true)
   static let removeFormattingByDefault = Key<Bool>("removeFormattingByDefault", default: false)
   static let searchMode = Key<Search.Mode>("searchMode", default: .exact)
