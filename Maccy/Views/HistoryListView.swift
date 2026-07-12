@@ -123,6 +123,13 @@ struct HistoryListView: View {
             visibleItemIDs: visibleItemIDs
           )
         }
+        .background {
+          HistoryListViewportPrewarmView(
+            items: unpinnedItems,
+            visibleItemIDs: visibleItemIDs,
+            searchQuery: searchQuery
+          )
+        }
         .onChange(of: scenePhase) {
           if scenePhase == .active {
             searchFocused = true
@@ -192,6 +199,57 @@ private struct HistoryListScrollTargetView: View {
         if let selection = appState.navigator.scrollTarget {
           proxy.scrollTo(selection)
           appState.navigator.scrollTarget = nil
+        }
+      }
+  }
+}
+
+private struct HistoryListViewportPrewarmKey: Hashable {
+  var visibleItemIDs: [UUID]
+  var leadSelection: UUID?
+  var searchQuery: String
+  var isActive: Bool
+}
+
+private struct HistoryListViewportPrewarmView: View {
+  let items: [HistoryItemDecorator]
+  let visibleItemIDs: Set<UUID>
+  let searchQuery: String
+
+  @Environment(AppState.self) private var appState
+  @Environment(\.scenePhase) private var scenePhase
+
+  private var visibleItems: [HistoryItemDecorator] {
+    items.filter { visibleItemIDs.contains($0.id) }
+  }
+
+  private var prewarmKey: HistoryListViewportPrewarmKey {
+    HistoryListViewportPrewarmKey(
+      visibleItemIDs: visibleItems.map(\.id),
+      leadSelection: appState.navigator.leadSelection,
+      searchQuery: searchQuery,
+      isActive: scenePhase == .active
+    )
+  }
+
+  var body: some View {
+    let key = prewarmKey
+
+    Color.clear
+      .task(id: key) {
+        guard key.isActive, !visibleItems.isEmpty else { return }
+
+        do {
+          try await Task.sleep(for: .milliseconds(250))
+        } catch {
+          return
+        }
+        guard !Task.isCancelled else { return }
+
+        for item in visibleItems.prefix(40) {
+          guard !Task.isCancelled else { return }
+          item.prewarmPreviewContent(includePreviewImage: item.id == key.leadSelection)
+          await Task.yield()
         }
       }
   }

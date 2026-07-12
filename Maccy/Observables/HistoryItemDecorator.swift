@@ -107,6 +107,21 @@ class HistoryItemDecorator: Identifiable, Hashable, HasVisibility {
   }
 
   @MainActor
+  func prewarmPreviewContent(includePreviewImage: Bool = false) {
+    _ = previewText
+    _ = application
+
+    if hasImage {
+      ensureThumbnailImage()
+      if includePreviewImage {
+        ensurePreviewImage()
+      }
+    } else {
+      _ = accessoryImage
+    }
+  }
+
+  @MainActor
   func asyncGetPreviewImage() async -> NSImage? {
     if let image = previewImage {
       return image
