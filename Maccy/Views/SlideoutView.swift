@@ -86,6 +86,7 @@ where Content: View, Slideout: View {
           .onEnded({ _ in
             controller.slideoutWidth = controller.slideoutResizeWidth
             controller.contentWidth = controller.contentResizeWidth
+            controller.persistWidths()
           })
       )
       .disabled(controller.state != .open)

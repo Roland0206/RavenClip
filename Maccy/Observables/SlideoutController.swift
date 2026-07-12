@@ -82,7 +82,6 @@ class SlideoutController { // swiftlint:disable:this type_body_length
     get { return _contentWidth }
     set {
       _contentWidth = max(minimumContentWidth, newValue).rounded()
-      onContentResize(_contentWidth)
     }
   }
   private var _slideoutWidth: CGFloat = 400
@@ -90,7 +89,6 @@ class SlideoutController { // swiftlint:disable:this type_body_length
     get { return _slideoutWidth }
     set {
       _slideoutWidth = max(minimumSlideoutWidth, newValue).rounded()
-      onSlideoutResize(_slideoutWidth)
     }
   }
 
@@ -326,6 +324,12 @@ class SlideoutController { // swiftlint:disable:this type_body_length
       slideoutWidth = slideoutResizeWidth
     }
     resizingMode = .none
+    persistWidths()
+  }
+
+  func persistWidths() {
+    onContentResize(contentWidth)
+    onSlideoutResize(slideoutWidth)
   }
 
   func startAutoOpen() {

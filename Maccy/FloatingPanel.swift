@@ -252,13 +252,6 @@ class FloatingPanel<Content: View>: NSPanel, NSWindowDelegate {
       finalFrameSize.width = visibleFrame.width
     }
 
-    if !AppState.shared.preview.state.isAnimating {
-      var size = frame.size
-      // Only store the size of the window without the preview
-      size.width = AppState.shared.preview.contentWidth
-      saveWindowFrame(frame: NSRect(origin: frame.origin, size: size))
-    }
-
     return finalFrameSize
   }
 
@@ -275,8 +268,16 @@ class FloatingPanel<Content: View>: NSPanel, NSWindowDelegate {
   }
 
   func windowDidEndLiveResize(_ notification: Notification) {
-    AppState.shared.preview.startAutoOpen()
-    AppState.shared.preview.endResize()
+    let preview = AppState.shared.preview
+    preview.startAutoOpen()
+    preview.endResize()
+
+    if !preview.state.isAnimating {
+      var size = frame.size
+      // Only store the size of the window without the preview
+      size.width = preview.contentWidth
+      saveWindowFrame(frame: NSRect(origin: frame.origin, size: size))
+    }
   }
 
   func windowDidBecomeKey(_ notification: Notification) {
