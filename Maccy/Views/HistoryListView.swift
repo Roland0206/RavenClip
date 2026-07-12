@@ -12,6 +12,7 @@ struct HistoryListView: View {
   @Default(.pinTo) private var pinTo
   @Default(.previewDelay) private var previewDelay
   @Default(.showFooter) private var showFooter
+  @State private var visibleItemIDs: Set<UUID> = []
 
   private var pinnedItems: [HistoryItemDecorator] {
     appState.history.pinnedItems.filter(\.isVisible)
@@ -107,19 +108,20 @@ struct HistoryListView: View {
               0
             )
           )
+          .onAppear {
+            visibleItemIDs.insert(item.id)
+          }
+          .onDisappear {
+            visibleItemIDs.remove(item.id)
+          }
         }
         .padding(.top, scrollTopPadding)
         .padding(.bottom, scrollBottomPadding)
-        .task(id: appState.navigator.scrollTarget) {
-          guard appState.navigator.scrollTarget != nil else { return }
-
-          try? await Task.sleep(for: .milliseconds(10))
-          guard !Task.isCancelled else { return }
-
-          if let selection = appState.navigator.scrollTarget {
-            proxy.scrollTo(selection)
-            appState.navigator.scrollTarget = nil
-          }
+        .background {
+          HistoryListScrollTargetView(
+            proxy: proxy,
+            visibleItemIDs: visibleItemIDs
+          )
         }
         .onChange(of: scenePhase) {
           if scenePhase == .active {
@@ -166,5 +168,31 @@ struct HistoryListView: View {
     }
     .padding(.bottom, bottomSeparatorVisible ? bottomPadding : 0)
     .readHeight(appState, into: \.popup.extraBottomHeight)
+  }
+}
+
+private struct HistoryListScrollTargetView: View {
+  let proxy: ScrollViewProxy
+  let visibleItemIDs: Set<UUID>
+
+  @Environment(AppState.self) private var appState
+
+  var body: some View {
+    Color.clear
+      .task(id: appState.navigator.scrollTarget) {
+        guard let scrollTarget = appState.navigator.scrollTarget else { return }
+        guard !visibleItemIDs.contains(scrollTarget) else {
+          appState.navigator.scrollTarget = nil
+          return
+        }
+
+        try? await Task.sleep(for: .milliseconds(10))
+        guard !Task.isCancelled else { return }
+
+        if let selection = appState.navigator.scrollTarget {
+          proxy.scrollTo(selection)
+          appState.navigator.scrollTarget = nil
+        }
+      }
   }
 }
