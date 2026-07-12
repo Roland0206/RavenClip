@@ -1,7 +1,67 @@
 import AppKit.NSImage
+import Foundation
+import ImageIO
 
 // Based on https://stackoverflow.com/questions/73062803/resizing-nsimage-keeping-aspect-ratio-reducing-the-image-size-while-trying-to-sc.
 extension NSImage {
+  static func downsampled(data: Data, to targetSize: NSSize) -> NSImage? {
+    guard let sourceImage = NSImage(data: data) else {
+      return nil
+    }
+
+    let ratio = min(targetSize.width / sourceImage.size.width, targetSize.height / sourceImage.size.height)
+    guard ratio < 1 else {
+      return sourceImage
+    }
+
+    guard let cgImage = downsampledCGImage(data: data, to: targetSize) else {
+      return nil
+    }
+
+    return NSImage(
+      cgImage: cgImage,
+      size: NSSize(width: sourceImage.size.width * ratio, height: sourceImage.size.height * ratio)
+    )
+  }
+
+  static func downsampledCGImage(data: Data, to targetSize: NSSize) -> CGImage? {
+    let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
+    guard let source = CGImageSourceCreateWithData(data as CFData, sourceOptions) else {
+      return nil
+    }
+
+    let maxPixelSize = thumbnailMaxPixelSize(source: source, targetSize: targetSize)
+    guard maxPixelSize > 0 else {
+      return nil
+    }
+
+    let options = [
+      kCGImageSourceCreateThumbnailFromImageAlways: true,
+      kCGImageSourceCreateThumbnailWithTransform: true,
+      kCGImageSourceShouldCacheImmediately: true,
+      kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
+    ] as CFDictionary
+
+    return CGImageSourceCreateThumbnailAtIndex(source, 0, options)
+  }
+
+  private static func thumbnailMaxPixelSize(source: CGImageSource, targetSize: NSSize) -> Int {
+    guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+          let width = properties[kCGImagePropertyPixelWidth] as? CGFloat,
+          let height = properties[kCGImagePropertyPixelHeight] as? CGFloat,
+          width > 0,
+          height > 0 else {
+      return Int(max(targetSize.width, targetSize.height).rounded(.down))
+    }
+
+    let ratio = min(targetSize.width / width, targetSize.height / height)
+    guard ratio < 1 else {
+      return Int(max(width, height).rounded(.up))
+    }
+
+    return Int(max(width * ratio, height * ratio).rounded(.up))
+  }
+
   func resized(to newSize: NSSize) -> NSImage {
     let ratioX = newSize.width / size.width
     let ratioY = newSize.height / size.height

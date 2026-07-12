@@ -86,7 +86,7 @@ class HistoryItemDecorator: Identifiable, Hashable, HasVisibility {
       return
     }
     thumbnailImageGenerationTask = Task { [weak self] in
-      self?.generateThumbnailImage()
+      await self?.generateThumbnailImage()
     }
   }
 
@@ -102,7 +102,7 @@ class HistoryItemDecorator: Identifiable, Hashable, HasVisibility {
       return
     }
     previewImageGenerationTask = Task { [weak self] in
-      self?.generatePreviewImage()
+      await self?.generatePreviewImage()
     }
   }
 
@@ -116,10 +116,17 @@ class HistoryItemDecorator: Identifiable, Hashable, HasVisibility {
     return previewImage
   }
 
+  func cancelPreviewImageGeneration() {
+    previewImageGenerationTask?.cancel()
+    previewImageGenerationTask = nil
+  }
+
   @MainActor
   func cleanupImages() {
     thumbnailImageGenerationTask?.cancel()
     previewImageGenerationTask?.cancel()
+    thumbnailImageGenerationTask = nil
+    previewImageGenerationTask = nil
     thumbnailImage?.recache()
     previewImage?.recache()
     thumbnailImage = nil
@@ -127,25 +134,36 @@ class HistoryItemDecorator: Identifiable, Hashable, HasVisibility {
   }
 
   @MainActor
-  private func generateThumbnailImage() {
-    guard let image = item.image else {
-      return
-    }
-    thumbnailImage = image.resized(to: HistoryItemDecorator.thumbnailImageSize)
+  private func generateThumbnailImage() async {
+    thumbnailImage = await downsampleImage(to: HistoryItemDecorator.thumbnailImageSize)
   }
 
   @MainActor
-  private func generatePreviewImage() {
-    guard let image = item.image else {
-      return
-    }
-    previewImage = image.resized(to: HistoryItemDecorator.previewImageSize)
+  private func generatePreviewImage() async {
+    previewImage = await downsampleImage(to: HistoryItemDecorator.previewImageSize)
   }
 
   @MainActor
-  func sizeImages() {
-    generatePreviewImage()
-    generateThumbnailImage()
+  private func downsampleImage(to targetSize: NSSize) async -> NSImage? {
+    guard let data = item.imageData else {
+      return nil
+    }
+
+    let image = await Task.detached(priority: .userInitiated) {
+      NSImage.downsampled(data: data, to: targetSize)
+    }.value
+
+    guard !Task.isCancelled else {
+      return nil
+    }
+
+    return image
+  }
+
+  @MainActor
+  func sizeImages() async {
+    await generatePreviewImage()
+    await generateThumbnailImage()
   }
 
   private func resolveApplicationName() -> String? {
