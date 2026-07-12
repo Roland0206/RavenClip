@@ -51,7 +51,7 @@ struct PreviewItemView: View {
         }
       } else {
         ScrollView {
-          Text(item.text)
+          Text(item.previewText)
             .font(.body)
         }
       }

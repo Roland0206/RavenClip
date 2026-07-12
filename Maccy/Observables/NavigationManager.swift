@@ -16,6 +16,9 @@ class NavigationManager { // swiftlint:disable:this type_body_length
       selection.forEach { _, item in item.selectionIndex = -1 }
       newValue.forEach { index, item in item.selectionIndex = index }
     }
+    didSet {
+      updateMultiSelectFlag()
+    }
   }
 
   var scrollTarget: UUID?
@@ -46,9 +49,18 @@ class NavigationManager { // swiftlint:disable:this type_body_length
     return leadSelection != nil && leadSelection == history.pasteStack?.id
   }
 
-  var isManualMultiSelect: Bool = false
-  var isMultiSelectInProgress: Bool {
-    return isManualMultiSelect || selection.count > 1
+  var isManualMultiSelect: Bool = false {
+    didSet {
+      updateMultiSelectFlag()
+    }
+  }
+  private(set) var isMultiSelectInProgress: Bool = false
+
+  private func updateMultiSelectFlag() {
+    let newValue = isManualMultiSelect || selection.count > 1
+    guard newValue != isMultiSelectInProgress else { return }
+
+    isMultiSelectInProgress = newValue
   }
 
   var hoverSelectionWhileKeyboardNavigating: UUID?

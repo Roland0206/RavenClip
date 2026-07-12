@@ -168,7 +168,7 @@ class HistoryTests: XCTestCase {
     let modifiedItemDecorator = history.add(modifiedItem)
 
     XCTAssertEqual(history.items, [modifiedItemDecorator])
-    XCTAssertEqual(history.items[0].text, "bar")
+    XCTAssertEqual(history.items[0].previewText, "bar")
   }
 
   func testClearingUnpinned() {

@@ -24,31 +24,32 @@ class HistoryItemDecorator: Identifiable, Hashable, HasVisibility {
     return selectionIndex != -1
   }
   var shortcuts: [KeyShortcut] = []
+  let hasImage: Bool
 
-  var application: String? {
-    if item.universalClipboard {
-      return "iCloud"
+  // Content-backed cached values are safe because duplicate-merge creates a new decorator.
+  @ObservationIgnored private lazy var cachedApplication: String? = resolveApplicationName()
+  var application: String? { cachedApplication }
+
+  @ObservationIgnored private lazy var cachedPreviewText = item.previewableText.shortened(to: 10_000)
+  var previewText: String { cachedPreviewText }
+
+  @ObservationIgnored private var cachedAccessoryImage: NSImage?
+  @ObservationIgnored private var cachedAccessoryImageTitle: String?
+  var accessoryImage: NSImage? {
+    guard cachedAccessoryImageTitle != title else {
+      return cachedAccessoryImage
     }
 
-    guard let bundle = item.application,
-      let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle)
-    else {
-      return nil
-    }
-
-    return url.deletingPathExtension().lastPathComponent
+    cachedAccessoryImage = ColorImage.from(title)
+    cachedAccessoryImageTitle = title
+    return cachedAccessoryImage
   }
-
-  var hasImage: Bool { item.image != nil }
 
   var previewImageGenerationTask: Task<(), Error>?
   var thumbnailImageGenerationTask: Task<(), Error>?
   var previewImage: NSImage?
   var thumbnailImage: NSImage?
   var applicationImage: ApplicationImage
-
-  // 10k characters seems to be more than enough on large displays
-  var text: String { item.previewableText.shortened(to: 10_000) }
 
   var isPinned: Bool { item.pin != nil }
   var isUnpinned: Bool { item.pin == nil }
@@ -66,6 +67,7 @@ class HistoryItemDecorator: Identifiable, Hashable, HasVisibility {
     self.item = item
     self.shortcuts = shortcuts
     self.title = item.title
+    self.hasImage = item.imageData != nil
     self.applicationImage = ApplicationImageCache.shared.getImage(item: item)
 
     synchronizeItemPin()
@@ -74,7 +76,7 @@ class HistoryItemDecorator: Identifiable, Hashable, HasVisibility {
 
   @MainActor
   func ensureThumbnailImage() {
-    guard item.image != nil else {
+    guard hasImage else {
       return
     }
     guard thumbnailImage == nil else {
@@ -90,7 +92,7 @@ class HistoryItemDecorator: Identifiable, Hashable, HasVisibility {
 
   @MainActor
   func ensurePreviewImage() {
-    guard item.image != nil else {
+    guard hasImage else {
       return
     }
     guard previewImage == nil else {
@@ -144,6 +146,20 @@ class HistoryItemDecorator: Identifiable, Hashable, HasVisibility {
   func sizeImages() {
     generatePreviewImage()
     generateThumbnailImage()
+  }
+
+  private func resolveApplicationName() -> String? {
+    if item.universalClipboard {
+      return "iCloud"
+    }
+
+    guard let bundle = item.application,
+      let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle)
+    else {
+      return nil
+    }
+
+    return url.deletingPathExtension().lastPathComponent
   }
 
   func highlight(_ query: String, _ ranges: [Range<String.Index>]) {
