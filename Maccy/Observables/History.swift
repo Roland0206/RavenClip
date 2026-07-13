@@ -7,6 +7,13 @@ import Observation
 import Sauce
 import Settings
 
+enum SearchStatus: Equatable {
+  case idle
+  case searching
+  case succeeded
+  case failed
+}
+
 @Observable
 class History: ItemsContainer { // swiftlint:disable:this type_body_length
   static let shared = History()
@@ -24,12 +31,14 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
   var searchQuery: String = "" {
     didSet {
       let query = searchQuery
+      searchStatus = query.isEmpty ? .idle : .searching
       searchTask?.cancel()
       throttler.throttle { [self] in
         startSearch(query: query)
       }
     }
   }
+  var searchStatus: SearchStatus = .idle
 
   var pressedShortcutItem: HistoryItemDecorator? {
     guard let event = NSApp.currentEvent else {
@@ -675,6 +684,8 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
     } catch is CancellationError {
       return
     } catch {
+      guard !Task.isCancelled, searchQuery == query else { return }
+      searchStatus = .failed
       logger.error("Failed to search archive history: \(error.localizedDescription)")
     }
   }
@@ -708,6 +719,7 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
   private func finishSearch(query: String) {
     guard searchQuery == query else { return }
 
+    searchStatus = query.isEmpty ? .idle : .succeeded
     if query.isEmpty {
       AppState.shared.navigator.select(item: unpinnedItems.first)
     } else {

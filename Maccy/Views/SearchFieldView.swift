@@ -3,6 +3,7 @@ import SwiftUI
 struct SearchFieldView: View {
   var placeholder: LocalizedStringKey
   @Binding var query: String
+  var status: SearchStatus = .idle
 
   @Environment(AppState.self) private var appState
 
@@ -33,13 +34,46 @@ struct SearchFieldView: View {
           } label: {
             Image(systemName: "xmark.circle.fill")
               .frame(width: 11, height: 11)
-              .padding(.trailing, 5)
           }
           .buttonStyle(.plain)
           .opacity(0.9)
+
+          SearchStatusIndicator(status: status)
+            .padding(.trailing, 5)
         }
       }
     }
+  }
+}
+
+struct SearchStatusIndicator: View {
+  let status: SearchStatus
+
+  var body: some View {
+    Group {
+      switch status {
+      case .idle:
+        Color.clear
+      case .searching:
+        ProgressView()
+          .controlSize(.mini)
+          .accessibilityLabel("Searching")
+          .help("Searching")
+      case .succeeded:
+        Image(systemName: "checkmark.circle.fill")
+          .foregroundStyle(.green)
+          .accessibilityLabel("Search complete")
+          .help("Search complete")
+      case .failed:
+        Image(systemName: "exclamationmark.triangle.fill")
+          .foregroundStyle(.red)
+          .accessibilityLabel("Search failed")
+          .help("Search failed")
+      }
+    }
+    .frame(width: 11, height: 11)
+    .transition(.opacity)
+    .animation(.easeInOut(duration: 0.15), value: status)
   }
 }
 

@@ -443,11 +443,27 @@ class PopupHistoryStoreSeamTests: XCTestCase {
 
     try await history.load()
     history.searchQuery = "needle"
+    XCTAssertEqual(history.searchStatus, .searching)
     try await Task.sleep(nanoseconds: 400_000_000)
 
     XCTAssertEqual(popupStore.searchRequests.map(\.query), ["needle"])
     XCTAssertEqual(history.items.map(\.item.title), ["needle result"])
     XCTAssertEqual(history.all.map(\.item.title), ["cached"])
+    XCTAssertEqual(history.searchStatus, .succeeded)
+  }
+
+  func testHistorySearchReportsFailureAndClearsStatusWithQuery() async throws {
+    popupStore.failedSearchQueries.insert("needle")
+    let history = History(historyStore: legacyStore, popupHistoryStore: popupStore)
+
+    try await history.load()
+    history.searchQuery = "needle"
+    XCTAssertEqual(history.searchStatus, .searching)
+    try await Task.sleep(nanoseconds: 400_000_000)
+    XCTAssertEqual(history.searchStatus, .failed)
+
+    history.searchQuery = ""
+    XCTAssertEqual(history.searchStatus, .idle)
   }
 
   func testHistorySearchCancelsStaleArchiveQueriesBeforePublishing() async throws {
@@ -466,12 +482,15 @@ class PopupHistoryStoreSeamTests: XCTestCase {
 
     try await history.load()
     history.searchQuery = "old"
+    XCTAssertEqual(history.searchStatus, .searching)
     try await Task.sleep(nanoseconds: 300_000_000)
     history.searchQuery = "new"
+    XCTAssertEqual(history.searchStatus, .searching)
     try await Task.sleep(nanoseconds: 700_000_000)
 
     XCTAssertEqual(popupStore.searchRequests.map(\.query), ["old", "new"])
     XCTAssertEqual(history.items.map(\.item.title), ["new result"])
+    XCTAssertEqual(history.searchStatus, .succeeded)
   }
 
   func testHistoryDeleteUsesPopupStoreRowMutation() async throws {
@@ -555,6 +574,10 @@ class PopupHistoryStoreSeamTests: XCTestCase {
   }
 }
 
+private enum RecordingPopupHistoryStoreError: Error {
+  case searchFailed
+}
+
 @MainActor
 private final class RecordingPopupHistoryStore: PopupHistoryStore, ArchiveSearchHistoryStore {
   var loadedRecentLimits: [Int] = []
@@ -568,6 +591,7 @@ private final class RecordingPopupHistoryStore: PopupHistoryStore, ArchiveSearch
   var searchRequests: [ArchiveSearchRequest] = []
   var searchPages: [String: PopupHistorySearchPage] = [:]
   var searchDelays: [String: UInt64] = [:]
+  var failedSearchQueries = Set<String>()
   var page = PopupHistoryPage(pinnedRows: [], recentRows: [])
   var nextRecentPage = PopupHistoryRecentPage(rows: [], nextCursor: nil)
 
@@ -594,6 +618,9 @@ private final class RecordingPopupHistoryStore: PopupHistoryStore, ArchiveSearch
     searchRequests.append(request)
     if let delay = searchDelays[request.query] {
       try await Task.sleep(nanoseconds: delay)
+    }
+    if failedSearchQueries.contains(request.query) {
+      throw RecordingPopupHistoryStoreError.searchFailed
     }
     return searchPages[request.query] ?? PopupHistorySearchPage(rows: [], nextOffset: nil)
   }

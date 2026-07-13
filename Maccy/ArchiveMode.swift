@@ -38,7 +38,12 @@ final class ArchiveModeViewModel {
     case failed(String)
   }
 
-  var query = ""
+  var query = "" {
+    didSet {
+      searchStatus = isSearching ? .searching : .idle
+    }
+  }
+  var searchStatus: SearchStatus = .idle
   var rows: [PopupHistoryRow] = []
   var selectedRowID: String? {
     didSet {
@@ -99,6 +104,7 @@ final class ArchiveModeViewModel {
   }
 
   func loadFirstPage() async {
+    let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
     guard let store else {
       rows = []
       selectedRowID = nil
@@ -106,16 +112,17 @@ final class ArchiveModeViewModel {
       nextRecentCursor = nil
       nextSearchOffset = nil
       state = .failed("Archive database is disabled.")
+      searchStatus = trimmedQuery.isEmpty ? .idle : .failed
       return
     }
 
     state = .loading
+    searchStatus = trimmedQuery.isEmpty ? .idle : .searching
     selectedRowID = nil
     selectedItem = nil
     selectedPreviewRowID = nil
 
     do {
-      let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
       if trimmedQuery.isEmpty {
         try loadInitialRecentPage(store: store)
       } else {
@@ -123,21 +130,25 @@ final class ArchiveModeViewModel {
       }
       selectFirstRowIfNeeded()
       state = rows.isEmpty ? .empty : .loaded
+      searchStatus = trimmedQuery.isEmpty ? .idle : .succeeded
     } catch is CancellationError {
       return
     } catch {
+      guard query.trimmingCharacters(in: .whitespacesAndNewlines) == trimmedQuery else { return }
       state = .failed(error.localizedDescription)
+      searchStatus = trimmedQuery.isEmpty ? .idle : .failed
     }
   }
 
   func loadNextPage() async {
     guard let store, hasMore, !isLoadingNextPage else { return }
 
+    let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
     isLoadingNextPage = true
+    searchStatus = trimmedQuery.isEmpty ? .idle : .searching
     defer { isLoadingNextPage = false }
 
     do {
-      let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
       if trimmedQuery.isEmpty {
         try loadNextRecentPage(store: store)
       } else {
@@ -145,10 +156,13 @@ final class ArchiveModeViewModel {
       }
       selectFirstRowIfNeeded()
       state = rows.isEmpty ? .empty : .loaded
+      searchStatus = trimmedQuery.isEmpty ? .idle : .succeeded
     } catch is CancellationError {
       return
     } catch {
+      guard query.trimmingCharacters(in: .whitespacesAndNewlines) == trimmedQuery else { return }
       state = .failed(error.localizedDescription)
+      searchStatus = trimmedQuery.isEmpty ? .idle : .failed
     }
   }
 

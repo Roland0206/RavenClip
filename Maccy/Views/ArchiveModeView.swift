@@ -73,6 +73,8 @@ private struct ArchiveModeToolbarView: View {
               .foregroundStyle(.secondary)
           }
           .buttonStyle(.plain)
+
+          SearchStatusIndicator(status: viewModel.searchStatus)
         }
       }
       .padding(.horizontal, 11)

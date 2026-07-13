@@ -19,7 +19,11 @@ struct ListHeaderView: View {
           .padding(.leading, 5)
       }
 
-      SearchFieldView(placeholder: "search_placeholder", query: $searchQuery)
+      SearchFieldView(
+        placeholder: "search_placeholder",
+        query: $searchQuery,
+        status: appState.history.searchStatus
+      )
         .focused($searchFocused)
         .frame(maxWidth: .infinity)
         .onChange(of: scenePhase) {

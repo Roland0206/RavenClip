@@ -21,6 +21,7 @@ final class ArchiveModeTests: XCTestCase {
     store.searchPages[2] = PopupHistorySearchPage(rows: [row("match three")], nextOffset: nil)
     let viewModel = ArchiveModeViewModel(store: store, pageSize: 2)
     viewModel.query = "match"
+    XCTAssertEqual(viewModel.searchStatus, .searching)
 
     await viewModel.loadFirstPage()
     await viewModel.loadNextPage()
@@ -30,6 +31,21 @@ final class ArchiveModeTests: XCTestCase {
     XCTAssertEqual(store.searchRequests.map(\.limit), [2, 2])
     XCTAssertEqual(viewModel.rows.map(\.title), ["match one", "match two", "match three"])
     XCTAssertFalse(viewModel.hasMore)
+    XCTAssertEqual(viewModel.searchStatus, .succeeded)
+  }
+
+  func testSearchFailureUpdatesStatusAndClearingQueryResetsIt() async {
+    let store = FakeArchiveBrowsingStore(initialRows: [])
+    store.searchError = ArchiveModeTestError.searchFailed
+    let viewModel = ArchiveModeViewModel(store: store, pageSize: 2)
+
+    viewModel.query = "match"
+    XCTAssertEqual(viewModel.searchStatus, .searching)
+    await viewModel.loadFirstPage()
+    XCTAssertEqual(viewModel.searchStatus, .failed)
+
+    viewModel.query = ""
+    XCTAssertEqual(viewModel.searchStatus, .idle)
   }
 
   func testStaleSearchResponseDoesNotReplaceNewerResults() async {
@@ -37,10 +53,12 @@ final class ArchiveModeTests: XCTestCase {
     let viewModel = ArchiveModeViewModel(store: store, pageSize: 2)
 
     viewModel.query = "old"
+    XCTAssertEqual(viewModel.searchStatus, .searching)
     let oldTask = Task { await viewModel.loadFirstPage() }
     await store.waitForSearch(query: "old")
 
     viewModel.query = "new"
+    XCTAssertEqual(viewModel.searchStatus, .searching)
     let newTask = Task { await viewModel.loadFirstPage() }
     await store.waitForSearch(query: "new")
 
@@ -48,11 +66,13 @@ final class ArchiveModeTests: XCTestCase {
     await newTask.value
 
     XCTAssertEqual(viewModel.rows.map(\.title), ["new result"])
+    XCTAssertEqual(viewModel.searchStatus, .succeeded)
 
     store.finishSearch(query: "old", rows: [row("old result")])
     await oldTask.value
 
     XCTAssertEqual(viewModel.rows.map(\.title), ["new result"])
+    XCTAssertEqual(viewModel.searchStatus, .succeeded)
   }
 
   func testPreviewMaterializesOnlyAfterSelectionLoads() async {
@@ -109,10 +129,15 @@ final class ArchiveModeTests: XCTestCase {
   }
 }
 
+private enum ArchiveModeTestError: Error {
+  case searchFailed
+}
+
 @MainActor
 private final class FakeArchiveBrowsingStore: ArchiveBrowsingStore {
   var searchPages: [Int: PopupHistorySearchPage] = [:]
   var searchRequests: [ArchiveSearchRequest] = []
+  var searchError: Error?
   var initialPageLimits: [Int] = []
   var materializedRowIDs: [String] = []
   var deletedRowIDs: [String] = []
@@ -156,6 +181,9 @@ private final class FakeArchiveBrowsingStore: ArchiveBrowsingStore {
 
   func search(_ request: ArchiveSearchRequest) async throws -> PopupHistorySearchPage {
     searchRequests.append(request)
+    if let searchError {
+      throw searchError
+    }
     return searchPages[request.offset] ?? PopupHistorySearchPage(rows: [], nextOffset: nil)
   }
 
