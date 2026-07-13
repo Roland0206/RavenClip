@@ -1,4 +1,5 @@
 import AppKit
+import Defaults
 import KeyboardShortcuts
 import SwiftUI
 
@@ -95,8 +96,11 @@ struct PreviewItemView: View {
 private struct PreviewTextView: NSViewRepresentable {
   let content: PreviewSearchContent
 
+  @Default(.highlightMatch) private var highlightMatch
+
   final class Coordinator {
     var content: PreviewSearchContent?
+    var highlightMatch: HighlightMatch?
     var updateID = 0
   }
 
@@ -126,10 +130,11 @@ private struct PreviewTextView: NSViewRepresentable {
   }
 
   func updateNSView(_ scrollView: NSScrollView, context: Context) {
-    guard context.coordinator.content != content,
+    guard context.coordinator.content != content || context.coordinator.highlightMatch != highlightMatch,
           let textView = scrollView.documentView as? NSTextView else { return }
 
     context.coordinator.content = content
+    context.coordinator.highlightMatch = highlightMatch
     context.coordinator.updateID += 1
     let updateID = context.coordinator.updateID
     textView.textStorage?.setAttributedString(attributedText)
@@ -145,18 +150,28 @@ private struct PreviewTextView: NSViewRepresentable {
   }
 
   private var attributedText: NSAttributedString {
+    let bodyFont = NSFont.preferredFont(forTextStyle: .body)
     let attributedText = NSMutableAttributedString(
       string: content.text,
       attributes: [
-        .font: NSFont.preferredFont(forTextStyle: .body),
+        .font: bodyFont,
         .foregroundColor: NSColor.labelColor
       ]
     )
     for range in content.matchRanges {
-      attributedText.addAttributes([
-        .backgroundColor: NSColor.findHighlightColor,
-        .foregroundColor: NSColor.black
-      ], range: range)
+      let attributes: [NSAttributedString.Key: Any] = switch highlightMatch {
+      case .disabled:
+        [:]
+      case .color:
+        [.backgroundColor: NSColor.findHighlightColor, .foregroundColor: NSColor.black]
+      case .bold:
+        [.font: NSFontManager.shared.convert(bodyFont, toHaveTrait: .boldFontMask)]
+      case .italic:
+        [.font: NSFontManager.shared.convert(bodyFont, toHaveTrait: .italicFontMask)]
+      case .underline:
+        [.underlineStyle: NSUnderlineStyle.single.rawValue]
+      }
+      attributedText.addAttributes(attributes, range: range)
     }
     return attributedText
   }

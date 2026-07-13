@@ -4,6 +4,22 @@ import Foundation
 import Observation
 import Sauce
 
+private let exactMatchOptions: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
+
+private func exactMatchRanges(in text: String, query: String) -> [Range<String.Index>] {
+  let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+  guard !query.isEmpty else { return [] }
+
+  var ranges: [Range<String.Index>] = []
+  var searchStart = text.startIndex
+  while searchStart < text.endIndex,
+        let range = text.range(of: query, options: exactMatchOptions, range: searchStart..<text.endIndex) {
+    ranges.append(range)
+    searchStart = range.upperBound
+  }
+  return ranges
+}
+
 struct PreviewSearchContent: Equatable {
   static let maximumLength = 10_000
 
@@ -13,16 +29,15 @@ struct PreviewSearchContent: Equatable {
   var firstMatchRange: NSRange? { matchRanges.first }
 
   init(text: String, query: String) {
-    let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
-    let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
-    guard !query.isEmpty, let firstMatch = text.range(of: query, options: options) else {
+    guard let firstMatch = exactMatchRanges(in: text, query: query).first else {
       self.text = text.shortened(to: Self.maximumLength)
       matchRanges = []
       return
     }
 
-    self.text = Self.window(in: text, around: firstMatch)
-    matchRanges = Self.matchRanges(in: self.text, query: query, options: options)
+    let visibleText = Self.window(in: text, around: firstMatch)
+    self.text = visibleText
+    matchRanges = exactMatchRanges(in: visibleText, query: query).map { NSRange($0, in: visibleText) }
   }
 
   private static func window(in text: String, around match: Range<String.Index>) -> String {
@@ -39,20 +54,6 @@ struct PreviewSearchContent: Equatable {
     return String(text[startIndex..<endIndex])
   }
 
-  private static func matchRanges(
-    in text: String,
-    query: String,
-    options: String.CompareOptions
-  ) -> [NSRange] {
-    var ranges: [NSRange] = []
-    var searchStart = text.startIndex
-    while searchStart < text.endIndex,
-          let range = text.range(of: query, options: options, range: searchStart..<text.endIndex) {
-      ranges.append(NSRange(range, in: text))
-      searchStart = range.upperBound
-    }
-    return ranges
-  }
 }
 
 @Observable
@@ -253,27 +254,32 @@ class HistoryItemDecorator: Identifiable, Hashable, HasVisibility {
     return url.deletingPathExtension().lastPathComponent
   }
 
-  func highlight(_ query: String, _ ranges: [Range<String.Index>]) {
-    guard !query.isEmpty, !title.isEmpty else {
+  func highlight(_ query: String, _: [Range<String.Index>]) {
+    let style = Defaults[.highlightMatch]
+    let displayedTitle = title.shortened(to: 500)
+    let ranges = exactMatchRanges(in: displayedTitle, query: query)
+    guard style != .disabled, !ranges.isEmpty else {
       attributedTitle = nil
       return
     }
 
-    var attributedString = AttributedString(title.shortened(to: 500))
+    var attributedString = AttributedString(displayedTitle)
     for range in ranges {
-      if let lowerBound = AttributedString.Index(range.lowerBound, within: attributedString),
-         let upperBound = AttributedString.Index(range.upperBound, within: attributedString) {
-        switch Defaults[.highlightMatch] {
-        case .bold:
-          attributedString[lowerBound..<upperBound].font = .bold(.body)()
-        case .italic:
-          attributedString[lowerBound..<upperBound].font = .italic(.body)()
-        case .underline:
-          attributedString[lowerBound..<upperBound].underlineStyle = .single
-        default:
-          attributedString[lowerBound..<upperBound].backgroundColor = .findHighlightColor
-          attributedString[lowerBound..<upperBound].foregroundColor = .black
-        }
+      guard let lowerBound = AttributedString.Index(range.lowerBound, within: attributedString),
+            let upperBound = AttributedString.Index(range.upperBound, within: attributedString) else { continue }
+
+      switch style {
+      case .bold:
+        attributedString[lowerBound..<upperBound].font = .bold(.body)()
+      case .italic:
+        attributedString[lowerBound..<upperBound].font = .italic(.body)()
+      case .underline:
+        attributedString[lowerBound..<upperBound].underlineStyle = .single
+      case .color:
+        attributedString[lowerBound..<upperBound].backgroundColor = .findHighlightColor
+        attributedString[lowerBound..<upperBound].foregroundColor = .black
+      case .disabled:
+        break
       }
     }
 

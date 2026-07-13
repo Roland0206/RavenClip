@@ -4,7 +4,7 @@ import SwiftUI
 @testable import Maccy
 
 @MainActor
-class HistoryItemDecoratorTests: XCTestCase {
+class HistoryItemDecoratorTests: XCTestCase { // swiftlint:disable:this type_body_length
   let boldFont = NSFont.boldSystemFont(ofSize: NSFont.systemFontSize)
   let savedHighlightMatch = Defaults[.highlightMatch]
   let savedImageMaxHeight = Defaults[.imageMaxHeight]
@@ -121,18 +121,26 @@ class HistoryItemDecoratorTests: XCTestCase {
     XCTAssertFalse(itemDecorator.isPinned)
   }
 
-  func testHighlight() {
+  func testHighlightUsesCaseInsensitiveExactQueryInsteadOfFuzzyRanges() {
     let itemDecorator = historyItemDecorator("foo bar baz")
-    itemDecorator.highlight("random", [
+    itemDecorator.highlight("BAR", [
       range(from: 1, to: 2, in: itemDecorator),
       range(from: 8, to: 10, in: itemDecorator)
     ])
     var expectedTitle = AttributedString("foo bar baz")
-    expectedTitle[expectedTitle.range(of: "oo")!].font = .bold(.body)()
-    expectedTitle[expectedTitle.range(of: "baz")!].font = .bold(.body)()
+    expectedTitle[expectedTitle.range(of: "bar")!].font = .bold(.body)()
     XCTAssertEqual(itemDecorator.attributedTitle, expectedTitle)
     itemDecorator.highlight("", [])
     XCTAssertEqual(itemDecorator.attributedTitle, nil)
+  }
+
+  func testHighlightCanBeDisabled() {
+    Defaults[.highlightMatch] = .disabled
+    let itemDecorator = historyItemDecorator("foo bar baz")
+
+    itemDecorator.highlight("bar", [])
+
+    XCTAssertNil(itemDecorator.attributedTitle)
   }
 
   func testPreviewSearchContentKeepsDeepExactMatchVisible() throws {
@@ -154,21 +162,10 @@ class HistoryItemDecoratorTests: XCTestCase {
   }
 
   func testPreviewViewScrollsToAndHighlightsDeepExactMatch() throws {
+    Defaults[.highlightMatch] = .color
     let query = "Exact Needle"
     let text = String(repeating: "before ", count: 2_000) + query + String(repeating: " after", count: 2_000)
-    let itemDecorator = historyItemDecorator(text)
-    let host = NSHostingView(rootView: PreviewItemView(item: itemDecorator, searchQuery: query))
-    host.frame = NSRect(x: 0, y: 0, width: 320, height: 400)
-    host.layoutSubtreeIfNeeded()
-    RunLoop.current.run(until: Date.now.addingTimeInterval(0.05))
-    host.layoutSubtreeIfNeeded()
-
-    func descendant<T: NSView>(of type: T.Type, in view: NSView) -> T? {
-      if let match = view as? T { return match }
-      return view.subviews.lazy.compactMap { descendant(of: type, in: $0) }.first
-    }
-
-    let textView = try XCTUnwrap(descendant(of: NSTextView.self, in: host))
+    let textView = try previewTextView(text: text, query: query)
     let matchRange = (textView.string as NSString).range(of: query)
     XCTAssertNotEqual(matchRange.location, NSNotFound)
     let layoutManager = try XCTUnwrap(textView.layoutManager)
@@ -182,6 +179,53 @@ class HistoryItemDecoratorTests: XCTestCase {
       effectiveRange: nil
     ) as? NSColor
     XCTAssertEqual(backgroundColor, .findHighlightColor)
+  }
+
+  func testPreviewViewUsesConfiguredUnderlineStyle() throws {
+    Defaults[.highlightMatch] = .underline
+    let query = "Needle"
+    let textView = try previewTextView(text: "Before \(query) after", query: query)
+    let matchRange = (textView.string as NSString).range(of: query)
+    let underlineStyle = textView.textStorage?.attribute(
+      .underlineStyle,
+      at: matchRange.location,
+      effectiveRange: nil
+    ) as? Int
+
+    XCTAssertEqual(underlineStyle, NSUnderlineStyle.single.rawValue)
+  }
+
+  func testPreviewViewCanDisableMatchStyling() throws {
+    Defaults[.highlightMatch] = .disabled
+    let query = "Needle"
+    let textView = try previewTextView(text: "Before \(query) after", query: query)
+    let matchRange = (textView.string as NSString).range(of: query)
+
+    XCTAssertNil(textView.textStorage?.attribute(
+      .backgroundColor,
+      at: matchRange.location,
+      effectiveRange: nil
+    ))
+    XCTAssertNil(textView.textStorage?.attribute(
+      .underlineStyle,
+      at: matchRange.location,
+      effectiveRange: nil
+    ))
+  }
+
+  private func previewTextView(text: String, query: String) throws -> NSTextView {
+    let itemDecorator = historyItemDecorator(text)
+    let host = NSHostingView(rootView: PreviewItemView(item: itemDecorator, searchQuery: query))
+    host.frame = NSRect(x: 0, y: 0, width: 320, height: 400)
+    host.layoutSubtreeIfNeeded()
+    RunLoop.current.run(until: Date.now.addingTimeInterval(0.05))
+    host.layoutSubtreeIfNeeded()
+    return try XCTUnwrap(descendant(of: NSTextView.self, in: host))
+  }
+
+  private func descendant<T: NSView>(of type: T.Type, in view: NSView) -> T? {
+    if let match = view as? T { return match }
+    return view.subviews.lazy.compactMap { self.descendant(of: type, in: $0) }.first
   }
 
   private func historyItemDecorator(

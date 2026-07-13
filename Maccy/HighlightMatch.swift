@@ -2,6 +2,7 @@ import Foundation
 import Defaults
 
 enum HighlightMatch: String, CaseIterable, Identifiable, CustomStringConvertible, Defaults.Serializable {
+  case disabled
   case color
   case bold
   case italic
@@ -11,6 +12,14 @@ enum HighlightMatch: String, CaseIterable, Identifiable, CustomStringConvertible
 
   var description: String {
     switch self {
+    case .disabled:
+      return NSLocalizedString(
+        "HighlightMatchDisabled",
+        tableName: "AppearanceSettings",
+        bundle: .main,
+        value: "Disabled",
+        comment: ""
+      )
     case .bold:
       return NSLocalizedString("HighlightMatchBold", tableName: "AppearanceSettings", comment: "")
     case .color:

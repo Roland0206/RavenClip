@@ -35,6 +35,7 @@
 "AutoOpenPreview" = "Open preview automatically";
 "AutoOpenPreviewTooltip" = "Automatically open the full preview after selecting an item. Disable to keep actions inline in the list until preview is opened manually.";
 "HighlightMatches" = "Highlight matches:";
+"HighlightMatchDisabled" = "Disabled";
 "HighlightMatchColor" = "Color";
 "HighlightMatchBold" = "Bold";
 "HighlightMatchItalic" = "Italic";
