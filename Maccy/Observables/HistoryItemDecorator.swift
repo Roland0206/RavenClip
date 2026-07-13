@@ -103,8 +103,8 @@ class HistoryItemDecorator: Identifiable, Hashable, HasVisibility {
     return cachedAccessoryImage
   }
 
-  var previewImageGenerationTask: Task<(), Error>?
-  var thumbnailImageGenerationTask: Task<(), Error>?
+  @ObservationIgnored var previewImageGenerationTask: Task<(), Error>?
+  @ObservationIgnored var thumbnailImageGenerationTask: Task<(), Error>?
   var previewImage: NSImage?
   var thumbnailImage: NSImage?
   var applicationImage: ApplicationImage

@@ -126,8 +126,7 @@ struct HistoryListView: View {
         .background {
           HistoryListViewportPrewarmView(
             items: unpinnedItems,
-            visibleItemIDs: visibleItemIDs,
-            searchQuery: searchQuery
+            visibleItemIDs: visibleItemIDs
           )
         }
         .onChange(of: scenePhase) {
@@ -207,14 +206,12 @@ private struct HistoryListScrollTargetView: View {
 private struct HistoryListViewportPrewarmKey: Hashable {
   var visibleItemIDs: [UUID]
   var leadSelection: UUID?
-  var searchQuery: String
   var isActive: Bool
 }
 
 private struct HistoryListViewportPrewarmView: View {
   let items: [HistoryItemDecorator]
   let visibleItemIDs: Set<UUID>
-  let searchQuery: String
 
   @Environment(AppState.self) private var appState
   @Environment(\.scenePhase) private var scenePhase
@@ -227,7 +224,6 @@ private struct HistoryListViewportPrewarmView: View {
     HistoryListViewportPrewarmKey(
       visibleItemIDs: visibleItems.map(\.id),
       leadSelection: appState.navigator.leadSelection,
-      searchQuery: searchQuery,
       isActive: scenePhase == .active
     )
   }
@@ -236,7 +232,8 @@ private struct HistoryListViewportPrewarmView: View {
     let key = prewarmKey
 
     Color.clear
-      .task(id: key) {
+      .id(key)
+      .task {
         guard key.isActive, !visibleItems.isEmpty else { return }
 
         do {
