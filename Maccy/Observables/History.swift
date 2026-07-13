@@ -8,6 +8,8 @@ import Sauce
 import Settings
 
 enum SearchStatus: Equatable {
+  static let successVisibilityDuration: Duration = .seconds(2)
+
   case idle
   case searching
   case succeeded
@@ -31,7 +33,7 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
   var searchQuery: String = "" {
     didSet {
       let query = searchQuery
-      searchStatus = query.isEmpty ? .idle : .searching
+      setSearchStatus(query.isEmpty ? .idle : .searching)
       searchTask?.cancel()
       throttler.throttle { [self] in
         startSearch(query: query)
@@ -75,6 +77,9 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
 
   @ObservationIgnored
   private var searchTask: Task<Void, Never>?
+
+  @ObservationIgnored
+  private var searchStatusResetTask: Task<Void, Never>?
 
   @ObservationIgnored
   private var cachedPopupRowIDs = Set<String>()
@@ -685,7 +690,7 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
       return
     } catch {
       guard !Task.isCancelled, searchQuery == query else { return }
-      searchStatus = .failed
+      setSearchStatus(.failed)
       logger.error("Failed to search archive history: \(error.localizedDescription)")
     }
   }
@@ -719,7 +724,7 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
   private func finishSearch(query: String) {
     guard searchQuery == query else { return }
 
-    searchStatus = query.isEmpty ? .idle : .succeeded
+    setSearchStatus(query.isEmpty ? .idle : .succeeded)
     if query.isEmpty {
       AppState.shared.navigator.select(item: unpinnedItems.first)
     } else {
@@ -727,6 +732,22 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
     }
 
     AppState.shared.popup.needsResize = true
+  }
+
+  private func setSearchStatus(_ status: SearchStatus) {
+    searchStatusResetTask?.cancel()
+    searchStatus = status
+    guard status == .succeeded else { return }
+
+    searchStatusResetTask = Task { [weak self] in
+      do {
+        try await Task.sleep(for: SearchStatus.successVisibilityDuration)
+      } catch {
+        return
+      }
+      guard !Task.isCancelled, self?.searchStatus == .succeeded else { return }
+      self?.searchStatus = .idle
+    }
   }
 
   private func updateShortcuts() {

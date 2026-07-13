@@ -32,6 +32,8 @@ final class ArchiveModeTests: XCTestCase {
     XCTAssertEqual(viewModel.rows.map(\.title), ["match one", "match two", "match three"])
     XCTAssertFalse(viewModel.hasMore)
     XCTAssertEqual(viewModel.searchStatus, .succeeded)
+    try? await Task.sleep(for: SearchStatus.successVisibilityDuration + .milliseconds(200))
+    XCTAssertEqual(viewModel.searchStatus, .idle)
   }
 
   func testSearchFailureUpdatesStatusAndClearingQueryResetsIt() async {
@@ -42,6 +44,8 @@ final class ArchiveModeTests: XCTestCase {
     viewModel.query = "match"
     XCTAssertEqual(viewModel.searchStatus, .searching)
     await viewModel.loadFirstPage()
+    XCTAssertEqual(viewModel.searchStatus, .failed)
+    try? await Task.sleep(for: SearchStatus.successVisibilityDuration + .milliseconds(200))
     XCTAssertEqual(viewModel.searchStatus, .failed)
 
     viewModel.query = ""

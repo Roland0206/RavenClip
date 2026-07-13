@@ -60,20 +60,27 @@ struct SearchStatusIndicator: View {
           .accessibilityLabel("Searching")
           .help("Searching")
       case .succeeded:
-        Image(systemName: "checkmark.circle.fill")
-          .foregroundStyle(.green)
+        statusBadge(systemName: "checkmark", color: .green)
           .accessibilityLabel("Search complete")
           .help("Search complete")
       case .failed:
-        Image(systemName: "exclamationmark.triangle.fill")
-          .foregroundStyle(.red)
+        statusBadge(systemName: "exclamationmark", color: .red)
           .accessibilityLabel("Search failed")
           .help("Search failed")
       }
     }
-    .frame(width: 11, height: 11)
+    .frame(width: 14, height: 14)
     .transition(.opacity)
     .animation(.easeInOut(duration: 0.15), value: status)
+  }
+
+  private func statusBadge(systemName: String, color: Color) -> some View {
+    Image(systemName: systemName)
+      .font(.system(size: 8, weight: .bold))
+      .foregroundStyle(.white)
+      .frame(width: 14, height: 14)
+      .background(color, in: Circle())
+      .shadow(color: .black.opacity(0.2), radius: 0.5, y: 0.5)
   }
 }
 

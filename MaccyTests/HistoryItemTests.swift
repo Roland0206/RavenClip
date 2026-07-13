@@ -450,6 +450,8 @@ class PopupHistoryStoreSeamTests: XCTestCase {
     XCTAssertEqual(history.items.map(\.item.title), ["needle result"])
     XCTAssertEqual(history.all.map(\.item.title), ["cached"])
     XCTAssertEqual(history.searchStatus, .succeeded)
+    try await Task.sleep(for: SearchStatus.successVisibilityDuration + .milliseconds(200))
+    XCTAssertEqual(history.searchStatus, .idle)
   }
 
   func testHistorySearchReportsFailureAndClearsStatusWithQuery() async throws {
@@ -460,6 +462,8 @@ class PopupHistoryStoreSeamTests: XCTestCase {
     history.searchQuery = "needle"
     XCTAssertEqual(history.searchStatus, .searching)
     try await Task.sleep(nanoseconds: 400_000_000)
+    XCTAssertEqual(history.searchStatus, .failed)
+    try await Task.sleep(for: SearchStatus.successVisibilityDuration + .milliseconds(200))
     XCTAssertEqual(history.searchStatus, .failed)
 
     history.searchQuery = ""
