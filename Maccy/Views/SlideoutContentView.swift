@@ -9,7 +9,7 @@ struct SlideoutContentView: View {
       ToolbarView()
 
       if let item = displayedItem {
-        PreviewItemView(item: item)
+        PreviewItemView(item: item, searchQuery: appState.history.searchQuery)
       } else if let pasteStack = appState.history.pasteStack,
         appState.navigator.pasteStackSelected {
         PasteStackPreviewView(pasteStack: pasteStack)

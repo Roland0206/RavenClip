@@ -1,8 +1,10 @@
+import AppKit
 import KeyboardShortcuts
 import SwiftUI
 
 struct PreviewItemView: View {
   var item: HistoryItemDecorator
+  var searchQuery = ""
 
   @ViewBuilder
   func previewImage(content: () -> some View) -> some View {
@@ -50,10 +52,7 @@ struct PreviewItemView: View {
           }
         }
       } else {
-        ScrollView {
-          Text(item.previewText)
-            .font(.body)
-        }
+        PreviewTextView(content: item.previewSearchContent(query: searchQuery))
       }
 
       Spacer(minLength: 0)
@@ -90,5 +89,75 @@ struct PreviewItemView: View {
       }
     }
     .controlSize(.small)
+  }
+}
+
+private struct PreviewTextView: NSViewRepresentable {
+  let content: PreviewSearchContent
+
+  final class Coordinator {
+    var content: PreviewSearchContent?
+    var updateID = 0
+  }
+
+  func makeCoordinator() -> Coordinator {
+    Coordinator()
+  }
+
+  func makeNSView(context: Context) -> NSScrollView {
+    let scrollView = NSScrollView()
+    scrollView.autohidesScrollers = true
+    scrollView.borderType = .noBorder
+    scrollView.drawsBackground = false
+    scrollView.hasVerticalScroller = true
+
+    let textView = NSTextView()
+    textView.autoresizingMask = [.width]
+    textView.drawsBackground = false
+    textView.isEditable = false
+    textView.isHorizontallyResizable = false
+    textView.isSelectable = true
+    textView.isVerticallyResizable = true
+    textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+    textView.textContainer?.widthTracksTextView = true
+    textView.textContainerInset = .zero
+    scrollView.documentView = textView
+    return scrollView
+  }
+
+  func updateNSView(_ scrollView: NSScrollView, context: Context) {
+    guard context.coordinator.content != content,
+          let textView = scrollView.documentView as? NSTextView else { return }
+
+    context.coordinator.content = content
+    context.coordinator.updateID += 1
+    let updateID = context.coordinator.updateID
+    textView.textStorage?.setAttributedString(attributedText)
+
+    DispatchQueue.main.async {
+      guard context.coordinator.updateID == updateID else { return }
+      if let firstMatchRange = content.firstMatchRange {
+        textView.scrollRangeToVisible(firstMatchRange)
+      } else {
+        textView.scrollToBeginningOfDocument(nil)
+      }
+    }
+  }
+
+  private var attributedText: NSAttributedString {
+    let attributedText = NSMutableAttributedString(
+      string: content.text,
+      attributes: [
+        .font: NSFont.preferredFont(forTextStyle: .body),
+        .foregroundColor: NSColor.labelColor
+      ]
+    )
+    for range in content.matchRanges {
+      attributedText.addAttributes([
+        .backgroundColor: NSColor.findHighlightColor,
+        .foregroundColor: NSColor.black
+      ], range: range)
+    }
+    return attributedText
   }
 }

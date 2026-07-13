@@ -4,6 +4,57 @@ import Foundation
 import Observation
 import Sauce
 
+struct PreviewSearchContent: Equatable {
+  static let maximumLength = 10_000
+
+  let text: String
+  let matchRanges: [NSRange]
+
+  var firstMatchRange: NSRange? { matchRanges.first }
+
+  init(text: String, query: String) {
+    let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
+    guard !query.isEmpty, let firstMatch = text.range(of: query, options: options) else {
+      self.text = text.shortened(to: Self.maximumLength)
+      matchRanges = []
+      return
+    }
+
+    self.text = Self.window(in: text, around: firstMatch)
+    matchRanges = Self.matchRanges(in: self.text, query: query, options: options)
+  }
+
+  private static func window(in text: String, around match: Range<String.Index>) -> String {
+    let textLength = text.count
+    let matchOffset = text.distance(from: text.startIndex, to: match.lowerBound)
+    let matchLength = text.distance(from: match.lowerBound, to: match.upperBound)
+    let windowLength = max(maximumLength, matchLength)
+    guard textLength > windowLength else { return text }
+
+    let leadingContext = (windowLength - matchLength) / 2
+    let startOffset = min(max(0, matchOffset - leadingContext), textLength - windowLength)
+    let startIndex = text.index(text.startIndex, offsetBy: startOffset)
+    let endIndex = text.index(startIndex, offsetBy: windowLength)
+    return String(text[startIndex..<endIndex])
+  }
+
+  private static func matchRanges(
+    in text: String,
+    query: String,
+    options: String.CompareOptions
+  ) -> [NSRange] {
+    var ranges: [NSRange] = []
+    var searchStart = text.startIndex
+    while searchStart < text.endIndex,
+          let range = text.range(of: query, options: options, range: searchStart..<text.endIndex) {
+      ranges.append(NSRange(range, in: text))
+      searchStart = range.upperBound
+    }
+    return ranges
+  }
+}
+
 @Observable
 class HistoryItemDecorator: Identifiable, Hashable, HasVisibility {
   static func == (lhs: HistoryItemDecorator, rhs: HistoryItemDecorator) -> Bool {
@@ -30,8 +81,15 @@ class HistoryItemDecorator: Identifiable, Hashable, HasVisibility {
   @ObservationIgnored private lazy var cachedApplication: String? = resolveApplicationName()
   var application: String? { cachedApplication }
 
-  @ObservationIgnored private lazy var cachedPreviewText = item.previewableText.shortened(to: 10_000)
+  @ObservationIgnored private lazy var cachedPreviewSourceText = item.previewableText
+  @ObservationIgnored private lazy var cachedPreviewText = cachedPreviewSourceText.shortened(
+    to: PreviewSearchContent.maximumLength
+  )
   var previewText: String { cachedPreviewText }
+
+  func previewSearchContent(query: String) -> PreviewSearchContent {
+    PreviewSearchContent(text: cachedPreviewSourceText, query: query)
+  }
 
   @ObservationIgnored private var cachedAccessoryImage: NSImage?
   @ObservationIgnored private var cachedAccessoryImageTitle: String?

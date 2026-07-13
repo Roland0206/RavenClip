@@ -305,7 +305,7 @@ private struct ArchiveModePreviewView: View {
         if viewModel.isLoadingPreview {
           ArchiveModeLoadingView(title: "Loading selected item…")
         } else if let item = viewModel.selectedItem {
-          PreviewItemView(item: item)
+          PreviewItemView(item: item, searchQuery: viewModel.query)
             .padding(16)
         } else {
           ArchiveModeEmptyView(
