@@ -1402,16 +1402,16 @@ final class ArchiveDatabase {
     matching matchQuery: String?,
     limit: Int
   ) throws -> [ArchiveItemSnapshot] {
-    try pool.read { db in
+    try pool.read { database in
       if let matchQuery {
         return try Self.fetchArchiveItemSummaries(
-          db,
+          database,
           sql: Self.fuzzySearchCandidateItemsSQL,
           arguments: [matchQuery, limit]
         )
       }
       return try Self.fetchArchiveItemSummaries(
-        db,
+        database,
         sql: Self.searchCandidateItemsSQL,
         arguments: [limit]
       )
@@ -1827,11 +1827,11 @@ final class ArchiveDatabase {
     migrator.registerMigration("v6_live_write_hash_index", foreignKeyChecks: .immediate) { db in
       try db.execute(sql: Self.liveWriteHashIndexSQL)
     }
-    migrator.registerMigration("v7_trigram_fuzzy_search_index", foreignKeyChecks: .immediate) { db in
-      try db.execute(sql: fuzzySearchIndexSQL)
-      try dropSearchDocumentTriggers(db)
-      try createSearchDocumentTriggers(db)
-      try rebuildFuzzySearchIndex(db)
+    migrator.registerMigration("v7_trigram_fuzzy_search_index", foreignKeyChecks: .immediate) { database in
+      try database.execute(sql: fuzzySearchIndexSQL)
+      try dropSearchDocumentTriggers(database)
+      try createSearchDocumentTriggers(database)
+      try rebuildFuzzySearchIndex(database)
     }
     return migrator
   }
@@ -2573,17 +2573,17 @@ final class ArchiveDatabase {
     }
   }
 
-  private static func rebuildSearchIndexes(_ db: Database) throws {
-    try rebuildTextSearchIndex(db)
-    try rebuildFuzzySearchIndex(db)
+  private static func rebuildSearchIndexes(_ database: Database) throws {
+    try rebuildTextSearchIndex(database)
+    try rebuildFuzzySearchIndex(database)
   }
 
   private static func rebuildTextSearchIndex(_ db: Database) throws {
     try db.execute(sql: "INSERT INTO clipboard_search_docs(clipboard_search_docs) VALUES('rebuild')")
   }
 
-  private static func rebuildFuzzySearchIndex(_ db: Database) throws {
-    try db.execute(sql: "INSERT INTO clipboard_search_trigrams(clipboard_search_trigrams) VALUES('rebuild')")
+  private static func rebuildFuzzySearchIndex(_ database: Database) throws {
+    try database.execute(sql: "INSERT INTO clipboard_search_trigrams(clipboard_search_trigrams) VALUES('rebuild')")
   }
 
   private static func clipboardRepresentationsHavePayloadHash(_ db: Database) throws -> Bool {
