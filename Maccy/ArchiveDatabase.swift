@@ -20,6 +20,7 @@ struct ArchiveDatabaseHealth: Equatable {
       "clipboard_representations",
       "clipboard_search_documents",
       "clipboard_search_docs",
+      "clipboard_search_trigrams",
       "pins",
       "tombstones",
     ]
@@ -1070,9 +1071,7 @@ final class ArchiveDatabase {
     case .prefix:
       return try searchFTS(query: normalizedQuery, prefix: true, limit: limit, offset: offset)
     case .fuzzy:
-      return try searchBoundedCandidates(request, limit: limit, offset: offset) {
-        Self.fuzzySearchMatcher(query: $0, item: $1)
-      }
+      return try searchFuzzy(request, limit: limit, offset: offset)
     case .regexp:
       return try searchBoundedCandidates(request, limit: limit, offset: offset) {
         Self.regularExpressionMatcher(query: $0, item: $1)
@@ -1090,9 +1089,7 @@ final class ArchiveDatabase {
       }
       if !regexpPage.items.isEmpty { return regexpPage }
 
-      return try searchBoundedCandidates(request, limit: limit, offset: offset) {
-        Self.fuzzySearchMatcher(query: $0, item: $1)
-      }
+      return try searchFuzzy(request, limit: limit, offset: offset)
     }
   }
 
@@ -1109,7 +1106,7 @@ final class ArchiveDatabase {
 
   func rebuildSearchIndex() throws {
     try pool.write { db in
-      try Self.rebuildSearchIndex(db)
+      try Self.rebuildSearchIndexes(db)
     }
   }
 
@@ -1236,7 +1233,7 @@ final class ArchiveDatabase {
         payloadStore: payloadStore,
         db: db
       )
-      try Self.rebuildSearchIndex(db)
+      try Self.rebuildSearchIndexes(db)
       return try Self.itemIDsWithoutRepresentations(affectedItemIDs, db: db)
     }
 
@@ -1371,6 +1368,52 @@ final class ArchiveDatabase {
       return ArchiveSearchPage(
         items: items,
         nextOffset: hasMore ? offset + limit : nil
+      )
+    }
+  }
+
+  private func searchFuzzy(
+    _ request: ArchiveSearchRequest,
+    limit: Int,
+    offset: Int
+  ) throws -> ArchiveSearchPage {
+    let candidateLimit = max(request.candidateLimit, 0)
+    guard candidateLimit > 0 else {
+      return ArchiveSearchPage(items: [], nextOffset: nil)
+    }
+
+    let matchQuery = Self.fuzzyFTSQuery(for: request.query)
+    var candidates = try fuzzySearchCandidates(matching: matchQuery, limit: candidateLimit)
+    var rankedMatches = Self.rankFuzzyMatches(query: request.query, candidates: candidates)
+    if rankedMatches.isEmpty, matchQuery != nil {
+      candidates = try fuzzySearchCandidates(matching: nil, limit: candidateLimit)
+      rankedMatches = Self.rankFuzzyMatches(query: request.query, candidates: candidates)
+    }
+
+    let pageItems = rankedMatches.dropFirst(offset).prefix(limit).map(\.item)
+    let hasMore = rankedMatches.count > offset + pageItems.count
+    return ArchiveSearchPage(
+      items: Array(pageItems),
+      nextOffset: hasMore ? offset + pageItems.count : nil
+    )
+  }
+
+  private func fuzzySearchCandidates(
+    matching matchQuery: String?,
+    limit: Int
+  ) throws -> [ArchiveItemSnapshot] {
+    try pool.read { db in
+      if let matchQuery {
+        return try Self.fetchArchiveItemSummaries(
+          db,
+          sql: Self.fuzzySearchCandidateItemsSQL,
+          arguments: [matchQuery, limit]
+        )
+      }
+      return try Self.fetchArchiveItemSummaries(
+        db,
+        sql: Self.searchCandidateItemsSQL,
+        arguments: [limit]
       )
     }
   }
@@ -1609,47 +1652,129 @@ final class ArchiveDatabase {
     ) != nil
   }
 
-  private static func fuzzySearchMatcher(query: String, item: ArchiveItemSnapshot) -> Bool {
-    let queryTokens = searchTokens(in: query).map { $0.lowercased() }
-    guard !queryTokens.isEmpty else { return false }
+  private static func fuzzyFTSQuery(for query: String) -> String? {
+    let grams = searchTokens(in: normalizedFuzzyText(query))
+      .flatMap(fuzzySearchGrams)
+    guard !grams.isEmpty else { return nil }
+    return Array(Set(grams)).sorted().map(quotedFTSToken).joined(separator: " OR ")
+  }
 
-    var searchText = searchableText(for: item)
-    if searchText.count > fuzzySearchLimit {
-      let stopIndex = searchText.index(searchText.startIndex, offsetBy: fuzzySearchLimit)
-      searchText = "\(searchText[...stopIndex])"
+  private static func fuzzySearchGrams(for token: String) -> [String] {
+    let characters = Array(token)
+    guard characters.count >= 3 else { return [] }
+
+    var variants = [characters]
+    for index in 0..<(characters.count - 1) {
+      var transposed = characters
+      transposed.swapAt(index, index + 1)
+      variants.append(transposed)
     }
-    let itemTokens = searchTokens(in: searchText).map { $0.lowercased() }
 
-    return queryTokens.allSatisfy { queryToken in
-      let maximumDistance = max(1, queryToken.count / 4)
-      return itemTokens.contains { itemToken in
-        levenshteinDistance(queryToken, itemToken) <= maximumDistance
+    return variants.flatMap { variant in
+      (0...(variant.count - 3)).map { index in
+        String(variant[index...(index + 2)])
       }
     }
   }
 
-  private static func levenshteinDistance(_ lhs: String, _ rhs: String) -> Int {
-    let lhsCharacters = Array(lhs)
-    let rhsCharacters = Array(rhs)
-    guard !lhsCharacters.isEmpty else { return rhsCharacters.count }
-    guard !rhsCharacters.isEmpty else { return lhsCharacters.count }
+  private static func rankFuzzyMatches(
+    query: String,
+    candidates: [ArchiveItemSnapshot]
+  ) -> [(item: ArchiveItemSnapshot, score: Double)] {
+    candidates.compactMap { item -> (item: ArchiveItemSnapshot, score: Double)? in
+      guard let score = fuzzySearchScore(query: query, item: item) else { return nil }
+      return (item, score)
+    }.sorted {
+      if $0.score != $1.score { return $0.score < $1.score }
+      if $0.item.lastSeenAt != $1.item.lastSeenAt { return $0.item.lastSeenAt > $1.item.lastSeenAt }
+      return $0.item.id > $1.item.id
+    }
+  }
 
-    var previous = Array(0...rhsCharacters.count)
-    var current = Array(repeating: 0, count: rhsCharacters.count + 1)
+  private static func fuzzySearchScore(query: String, item: ArchiveItemSnapshot) -> Double? {
+    let queryTokens = searchTokens(in: normalizedFuzzyText(query))
+    guard !queryTokens.isEmpty else { return nil }
 
-    for (lhsIndex, lhsCharacter) in lhsCharacters.enumerated() {
-      current[0] = lhsIndex + 1
-      for (rhsIndex, rhsCharacter) in rhsCharacters.enumerated() {
-        current[rhsIndex + 1] = min(
-          previous[rhsIndex + 1] + 1,
-          current[rhsIndex] + 1,
-          previous[rhsIndex] + (lhsCharacter == rhsCharacter ? 0 : 1)
-        )
-      }
-      swap(&previous, &current)
+    var searchText = searchableText(for: item)
+    if searchText.count > fuzzySearchLimit {
+      searchText = String(searchText.prefix(fuzzySearchLimit))
+    }
+    let itemTokens = searchTokens(in: normalizedFuzzyText(searchText))
+    guard !itemTokens.isEmpty else { return nil }
+
+    if queryTokens.count == 1, itemTokens.count > 1 {
+      let initials = String(itemTokens.compactMap(\.first))
+      if isSubsequence(queryTokens[0], of: initials) { return 0.1 }
     }
 
-    return previous[rhsCharacters.count]
+    let scores = queryTokens.compactMap { queryToken in
+      itemTokens.compactMap { fuzzyTokenScore(query: queryToken, candidate: $0) }.min()
+    }
+    guard scores.count == queryTokens.count else { return nil }
+    return scores.reduce(0, +) / Double(scores.count)
+  }
+
+  private static func fuzzyTokenScore(query: String, candidate: String) -> Double? {
+    if query == candidate { return 0 }
+    if candidate.hasPrefix(query) { return 0.02 }
+    if candidate.contains(query) { return 0.05 }
+
+    let maximumDistance = max(1, query.count / 3)
+    guard abs(query.count - candidate.count) <= maximumDistance else {
+      return isSubsequence(query, of: candidate) ? 0.4 : nil
+    }
+
+    let distance = damerauLevenshteinDistance(query, candidate)
+    if distance <= maximumDistance {
+      return Double(distance) / Double(max(query.count, candidate.count))
+    }
+    return isSubsequence(query, of: candidate) ? 0.4 : nil
+  }
+
+  private static func damerauLevenshteinDistance(_ lhs: String, _ rhs: String) -> Int {
+    let lhs = Array(lhs)
+    let rhs = Array(rhs)
+    var distances = Array(
+      repeating: Array(repeating: 0, count: rhs.count + 1),
+      count: lhs.count + 1
+    )
+    for index in lhs.indices { distances[index + 1][0] = index + 1 }
+    for index in rhs.indices { distances[0][index + 1] = index + 1 }
+
+    for lhsIndex in lhs.indices {
+      for rhsIndex in rhs.indices {
+        distances[lhsIndex + 1][rhsIndex + 1] = min(
+          distances[lhsIndex][rhsIndex + 1] + 1,
+          distances[lhsIndex + 1][rhsIndex] + 1,
+          distances[lhsIndex][rhsIndex] + (lhs[lhsIndex] == rhs[rhsIndex] ? 0 : 1)
+        )
+        if lhsIndex > 0, rhsIndex > 0,
+           lhs[lhsIndex] == rhs[rhsIndex - 1], lhs[lhsIndex - 1] == rhs[rhsIndex] {
+          distances[lhsIndex + 1][rhsIndex + 1] = min(
+            distances[lhsIndex + 1][rhsIndex + 1],
+            distances[lhsIndex - 1][rhsIndex - 1] + 1
+          )
+        }
+      }
+    }
+    return distances[lhs.count][rhs.count]
+  }
+
+  private static func isSubsequence(_ query: String, of candidate: String) -> Bool {
+    var queryIndex = query.startIndex
+    for character in candidate where queryIndex < query.endIndex {
+      if character == query[queryIndex] {
+        query.formIndex(after: &queryIndex)
+      }
+    }
+    return queryIndex == query.endIndex
+  }
+
+  private static func normalizedFuzzyText(_ value: String) -> String {
+    value.folding(
+      options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive],
+      locale: Locale(identifier: "en_US_POSIX")
+    )
   }
 
   private static func searchableText(for item: ArchiveItemSnapshot) -> String {
@@ -1702,6 +1827,12 @@ final class ArchiveDatabase {
     migrator.registerMigration("v6_live_write_hash_index", foreignKeyChecks: .immediate) { db in
       try db.execute(sql: Self.liveWriteHashIndexSQL)
     }
+    migrator.registerMigration("v7_trigram_fuzzy_search_index", foreignKeyChecks: .immediate) { db in
+      try db.execute(sql: fuzzySearchIndexSQL)
+      try dropSearchDocumentTriggers(db)
+      try createSearchDocumentTriggers(db)
+      try rebuildFuzzySearchIndex(db)
+    }
     return migrator
   }
 
@@ -1731,7 +1862,7 @@ final class ArchiveDatabase {
     }
     try db.execute(sql: searchIndexSQL)
     try createSearchDocumentTriggers(db)
-    try rebuildSearchIndex(db)
+    try rebuildTextSearchIndex(db)
   }
 
   private static func insertLegacyItem(
@@ -2442,8 +2573,17 @@ final class ArchiveDatabase {
     }
   }
 
-  private static func rebuildSearchIndex(_ db: Database) throws {
+  private static func rebuildSearchIndexes(_ db: Database) throws {
+    try rebuildTextSearchIndex(db)
+    try rebuildFuzzySearchIndex(db)
+  }
+
+  private static func rebuildTextSearchIndex(_ db: Database) throws {
     try db.execute(sql: "INSERT INTO clipboard_search_docs(clipboard_search_docs) VALUES('rebuild')")
+  }
+
+  private static func rebuildFuzzySearchIndex(_ db: Database) throws {
+    try db.execute(sql: "INSERT INTO clipboard_search_trigrams(clipboard_search_trigrams) VALUES('rebuild')")
   }
 
   private static func clipboardRepresentationsHavePayloadHash(_ db: Database) throws -> Bool {
@@ -2858,6 +2998,15 @@ private extension ArchiveDatabase {
     LIMIT ? OFFSET ?
     """
 
+  static let fuzzySearchCandidateItemsSQL = """
+    \(archiveItemSelectSQL)
+    JOIN clipboard_search_trigrams ON clipboard_search_trigrams.rowid = clipboard_items.id
+    WHERE clipboard_search_trigrams MATCH ?
+      AND clipboard_items.deleted_at IS NULL
+    ORDER BY bm25(clipboard_search_trigrams), clipboard_items.last_seen_at DESC, clipboard_items.id DESC
+    LIMIT ?
+    """
+
   static let searchCandidateItemsSQL = """
     \(archiveItemSelectSQL)
     WHERE clipboard_items.deleted_at IS NULL
@@ -2884,6 +3033,16 @@ private extension ArchiveDatabase {
     )
     """
 
+  static let fuzzySearchIndexSQL = """
+    CREATE VIRTUAL TABLE IF NOT EXISTS clipboard_search_trigrams USING fts5(
+      title,
+      text,
+      content='clipboard_search_documents',
+      content_rowid='item_id',
+      tokenize='trigram remove_diacritics 1'
+    )
+    """
+
   static let searchDocumentAfterInsertTriggerName = "clipboard_search_documents_ai"
   static let searchDocumentAfterDeleteTriggerName = "clipboard_search_documents_ad"
   static let searchDocumentAfterUpdateTriggerName = "clipboard_search_documents_au"
@@ -2899,6 +3058,8 @@ private extension ArchiveDatabase {
     AFTER INSERT ON clipboard_search_documents BEGIN
       INSERT INTO clipboard_search_docs(rowid, title, text)
       VALUES (new.item_id, new.title, new.text);
+      INSERT INTO clipboard_search_trigrams(rowid, title, text)
+      VALUES (new.item_id, new.title, new.text);
     END
     """
 
@@ -2906,6 +3067,8 @@ private extension ArchiveDatabase {
     CREATE TRIGGER IF NOT EXISTS clipboard_search_documents_ad
     AFTER DELETE ON clipboard_search_documents BEGIN
       INSERT INTO clipboard_search_docs(clipboard_search_docs, rowid, title, text)
+      VALUES ('delete', old.item_id, old.title, old.text);
+      INSERT INTO clipboard_search_trigrams(clipboard_search_trigrams, rowid, title, text)
       VALUES ('delete', old.item_id, old.title, old.text);
     END
     """
@@ -2915,7 +3078,11 @@ private extension ArchiveDatabase {
     AFTER UPDATE ON clipboard_search_documents BEGIN
       INSERT INTO clipboard_search_docs(clipboard_search_docs, rowid, title, text)
       VALUES ('delete', old.item_id, old.title, old.text);
+      INSERT INTO clipboard_search_trigrams(clipboard_search_trigrams, rowid, title, text)
+      VALUES ('delete', old.item_id, old.title, old.text);
       INSERT INTO clipboard_search_docs(rowid, title, text)
+      VALUES (new.item_id, new.title, new.text);
+      INSERT INTO clipboard_search_trigrams(rowid, title, text)
       VALUES (new.item_id, new.title, new.text);
     END
     """
@@ -2968,6 +3135,7 @@ private extension ArchiveDatabase {
     "CREATE INDEX clipboard_representations_item_id_index ON clipboard_representations(item_id)",
     searchDocumentsTableSQL,
     searchIndexSQL,
+    fuzzySearchIndexSQL,
     searchDocumentAfterInsertTriggerSQL,
     searchDocumentAfterDeleteTriggerSQL,
     searchDocumentAfterUpdateTriggerSQL,

@@ -2,6 +2,7 @@ import AppKit
 import CoreData
 import Defaults
 import Foundation
+import GRDB
 import XCTest
 @testable import Maccy
 
@@ -80,10 +81,41 @@ final class ArchiveDatabaseTests: XCTestCase {
     XCTAssertTrue(health.schemaTables.contains("clipboard_representations"))
     XCTAssertTrue(health.schemaTables.contains("clipboard_search_documents"))
     XCTAssertTrue(health.schemaTables.contains("clipboard_search_docs"))
+    XCTAssertTrue(health.schemaTables.contains("clipboard_search_trigrams"))
     XCTAssertTrue(health.schemaTables.contains("pins"))
     XCTAssertTrue(health.schemaTables.contains("tombstones"))
     XCTAssertTrue(health.schemaTables.contains("grdb_migrations"))
     XCTAssertFalse(health.schemaTables.contains { $0.hasPrefix("Z") })
+  }
+
+  @MainActor
+  func testV7MigrationAddsAndPopulatesTrigramSearchIndex() throws {
+    let databaseURL = tempDirectory.appending(path: "Archive.sqlite")
+    var database: ArchiveDatabase? = try ArchiveDatabase.open(at: databaseURL)
+    _ = try XCTUnwrap(database).importLegacyHistoryItems([
+      historyItem(title: "Migrated Search", text: "available", lastCopiedAt: 100)
+    ])
+    database = nil
+
+    let queue = try DatabaseQueue(path: databaseURL.path)
+    try queue.write { database in
+      try database.execute(sql: "DROP TABLE clipboard_search_trigrams")
+      try database.execute(
+        sql: "DELETE FROM grdb_migrations WHERE identifier = ?",
+        arguments: ["v7_trigram_fuzzy_search_index"]
+      )
+    }
+
+    database = try ArchiveDatabase.open(at: databaseURL)
+    let migratedDatabase = try XCTUnwrap(database)
+
+    XCTAssertTrue(try migratedDatabase.healthCheck().schemaTables.contains("clipboard_search_trigrams"))
+    XCTAssertEqual(
+      itemTitles(try migratedDatabase.search(
+        ArchiveSearchRequest(query: "seacrh", mode: .fuzzy, limit: 10)
+      ).items),
+      ["Migrated Search"]
+    )
   }
 
   func testRepresentationSchemaIncludesHybridPayloadMetadata() throws {
@@ -562,6 +594,7 @@ final class ArchiveDatabaseTests: XCTestCase {
     let definition = try XCTUnwrap(database.searchIndexDefinition())
 
     XCTAssertTrue(health.schemaTables.contains("clipboard_search_documents"))
+    XCTAssertTrue(health.schemaTables.contains("clipboard_search_trigrams"))
     XCTAssertTrue(definition.contains("content='clipboard_search_documents'"), definition)
     XCTAssertTrue(definition.contains("content_rowid='item_id'"), definition)
     XCTAssertTrue(definition.contains("unicode61 remove_diacritics 1"), definition)
@@ -593,13 +626,25 @@ final class ArchiveDatabaseTests: XCTestCase {
     try database.replaceSearchDocument(itemID: itemID, title: "Updated", text: "newtoken")
     XCTAssertEqual(try database.searchIndexItemIDs(matching: "oldtoken"), [])
     XCTAssertEqual(try database.searchIndexItemIDs(matching: "newtoken"), [itemID])
+    XCTAssertEqual(
+      itemTitles(try database.search(ArchiveSearchRequest(query: "newtken", mode: .fuzzy, limit: 10)).items),
+      ["Original"]
+    )
 
     try database.deleteSearchDocument(itemID: itemID)
     XCTAssertEqual(try database.searchIndexItemIDs(matching: "newtoken"), [])
+    XCTAssertEqual(
+      try database.search(ArchiveSearchRequest(query: "newtken", mode: .fuzzy, limit: 10)).items,
+      []
+    )
 
     try database.replaceSearchDocument(itemID: itemID, title: "Rebuilt", text: "rebuiltneedle")
     try database.rebuildSearchIndex()
     XCTAssertEqual(try database.searchIndexItemIDs(matching: "rebuiltneedle"), [itemID])
+    XCTAssertEqual(
+      itemTitles(try database.search(ArchiveSearchRequest(query: "rebultneedle", mode: .fuzzy, limit: 10)).items),
+      ["Original"]
+    )
   }
 
   @MainActor
@@ -676,10 +721,54 @@ final class ArchiveDatabaseTests: XCTestCase {
     ))
 
     XCTAssertEqual(itemTitles(fuzzyPage.items), ["Archive Cancellation"])
-    XCTAssertEqual(boundedFuzzyPage.items, [])
+    XCTAssertEqual(itemTitles(boundedFuzzyPage.items), ["Archive Cancellation"])
     XCTAssertEqual(itemTitles(regexPage.items), ["Regex Match Target"])
     XCTAssertEqual(boundedRegexPage.items, [])
     XCTAssertEqual(invalidRegexPage.items, [])
+  }
+
+  @MainActor
+  func testArchiveFuzzySearchHandlesTyposPartialMatchesAndRelevance() throws {
+    let database = try ArchiveDatabase.open(at: tempDirectory.appending(path: "Archive.sqlite"))
+    _ = try database.importLegacyHistoryItems([
+      historyItem(title: "Search Guide", text: "exact match", lastCopiedAt: 100),
+      historyItem(title: "Searxh Guide", text: "newer typo", lastCopiedAt: 400),
+      historyItem(title: "Archive Notes", text: "partial match", lastCopiedAt: 300),
+      historyItem(title: "Résumé Draft", text: "diacritic match", lastCopiedAt: 200)
+    ])
+
+    let transposedPage = try database.search(ArchiveSearchRequest(
+      query: "seacrh",
+      mode: .fuzzy,
+      limit: 10
+    ))
+    let partialPage = try database.search(ArchiveSearchRequest(query: "arch", mode: .fuzzy, limit: 10))
+    let diacriticPage = try database.search(ArchiveSearchRequest(query: "resume", mode: .fuzzy, limit: 10))
+    let rankedPage = try database.search(ArchiveSearchRequest(query: "search", mode: .fuzzy, limit: 10))
+
+    XCTAssertEqual(itemTitles(transposedPage.items), ["Search Guide", "Searxh Guide"])
+    XCTAssertEqual(itemTitles(partialPage.items), ["Archive Notes", "Search Guide"])
+    XCTAssertEqual(itemTitles(diacriticPage.items), ["Résumé Draft"])
+    XCTAssertEqual(itemTitles(rankedPage.items), ["Search Guide", "Searxh Guide"])
+  }
+
+  @MainActor
+  func testArchiveFuzzySearchFindsMatchesOutsideRecentCandidateWindow() throws {
+    let database = try ArchiveDatabase.open(at: tempDirectory.appending(path: "Archive.sqlite"))
+    var items = [historyItem(title: "Needle Archive", text: "target", lastCopiedAt: 1)]
+    items += (2...502).map { index in
+      historyItem(title: "Recent Noise \(index)", text: "unrelated", lastCopiedAt: TimeInterval(index))
+    }
+    _ = try database.importLegacyHistoryItems(items)
+
+    let page = try database.search(ArchiveSearchRequest(
+      query: "nedle",
+      mode: .fuzzy,
+      limit: 10,
+      candidateLimit: 10
+    ))
+
+    XCTAssertEqual(itemTitles(page.items), ["Needle Archive"])
   }
 
   @MainActor
