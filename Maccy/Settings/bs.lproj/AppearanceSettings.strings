@@ -33,3 +33,5 @@
 "ShowFooter" = "Prikaži footer";
 "OpenPreferencesWarning" = "⚠️ Pritisni ⌘, (command+comma) da otvorite postavke kada je podnožje skriveno.";
 "ShowApplicationIcons" = "Prikaži ikone aplikacija";
+"ShowColorSwatches" = "Prikaži uzorke HEX boja";
+"ShowColorSwatchesTooltip" = "Prikaži uzorak boje pored prepoznatih HEX vrijednosti boja.\nZadano: uključeno.";

@@ -33,3 +33,5 @@
 "ShowFooter" = "Vis bunntekst";
 "ShowApplicationIcons" = "Vis applikasjonsikoner";
 "OpenPreferencesWarning" = "⚠️ Trykk ⌘, (command+comma) for å åpne valg når bunntekst er skjult.";
+"ShowColorSwatches" = "Vis HEX-fargeprøver";
+"ShowColorSwatchesTooltip" = "Vis en fargeprøve ved siden av gjenkjente HEX-fargeverdier.\nStandard: På.";

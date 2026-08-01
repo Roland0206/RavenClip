@@ -1,8 +1,22 @@
 import XCTest
 import AppKit
+import Defaults
 @testable import Maccy
 
+@MainActor
 class ColorImageTests: XCTestCase {
+  private let savedShowColorSwatches = Defaults[.showColorSwatches]
+
+  override func setUp() {
+    super.setUp()
+    Defaults.reset(.showColorSwatches)
+  }
+
+  override func tearDown() {
+    Defaults[.showColorSwatches] = savedShowColorSwatches
+    super.tearDown()
+  }
+
   func testColorImageFromShortHex() {
     XCTAssertNotNil(ColorImage.from("fff"))
   }
@@ -13,6 +27,93 @@ class ColorImageTests: XCTestCase {
 
   func testColorFromNotHex() {
     XCTAssertNil(ColorImage.from("foo"))
+  }
+
+  func testColorSwatchesAreShownByDefault() {
+    let item = historyItemDecorator("#ff8942")
+
+    XCTAssertTrue(Defaults[.showColorSwatches])
+    XCTAssertNotNil(item.accessoryImage(showColorSwatches: Defaults[.showColorSwatches]))
+  }
+
+  func testEnabledColorSwatchesReuseCachedImage() {
+    var generationCount = 0
+    let image = NSImage(size: NSSize(width: 12, height: 12))
+    let item = historyItemDecorator("#ff8942") { _ in
+      generationCount += 1
+      return image
+    }
+
+    let first = item.accessoryImage(showColorSwatches: true)
+    let second = item.accessoryImage(showColorSwatches: true)
+
+    XCTAssertIdentical(first, image)
+    XCTAssertIdentical(second, image)
+    XCTAssertEqual(generationCount, 1)
+  }
+
+  func testDisabledColorSwatchesAvoidParsingAndPrewarming() {
+    Defaults[.showColorSwatches] = false
+    var generationCount = 0
+    let item = historyItemDecorator("#ff8942") { _ in
+      generationCount += 1
+      return NSImage(size: NSSize(width: 12, height: 12))
+    }
+
+    item.prewarmPreviewContent()
+    let image = item.accessoryImage(showColorSwatches: Defaults[.showColorSwatches])
+
+    XCTAssertNil(image)
+    XCTAssertEqual(generationCount, 0)
+    XCTAssertEqual(item.title, "#ff8942")
+  }
+
+  func testDisabledColorSwatchesDoNotAffectImageThumbnails() async {
+    Defaults[.showColorSwatches] = false
+    let image = NSImage(named: "NSInfo")!
+    let item = historyItemDecorator(image)
+
+    await item.sizeImages()
+
+    XCTAssertNotNil(item.thumbnailImage)
+    XCTAssertEqual(item.title, "")
+  }
+
+  func testPreferenceChangeRevealsSwatchWithoutRecreatingItem() {
+    var generationCount = 0
+    let item = historyItemDecorator("#ff8942") { _ in
+      generationCount += 1
+      return NSImage(size: NSSize(width: 12, height: 12))
+    }
+
+    XCTAssertNil(item.accessoryImage(showColorSwatches: false))
+    XCTAssertNotNil(item.accessoryImage(showColorSwatches: true))
+    XCTAssertEqual(generationCount, 1)
+  }
+
+  func testNonColorContentDoesNotShowSwatch() {
+    let item = historyItemDecorator("ordinary text")
+
+    XCTAssertNil(item.accessoryImage(showColorSwatches: true))
+    XCTAssertEqual(item.title, "ordinary text")
+  }
+
+  private func historyItemDecorator(
+    _ title: String,
+    generator: @escaping AccessoryImageGenerator = { ColorImage.from($0) }
+  ) -> HistoryItemDecorator {
+    let item = HistoryItem()
+    Storage.shared.context.insert(item)
+    item.title = title
+    return HistoryItemDecorator(item, accessoryImageGenerator: generator)
+  }
+
+  private func historyItemDecorator(_ image: NSImage) -> HistoryItemDecorator {
+    let item = HistoryItem(contents: [
+      HistoryItemContent(type: NSPasteboard.PasteboardType.tiff.rawValue, value: image.tiffRepresentation)
+    ])
+    Storage.shared.context.insert(item)
+    return HistoryItemDecorator(item)
   }
 }
 

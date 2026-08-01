@@ -33,3 +33,5 @@
 "ShowFooter" = "Toon voettekst";
 "ShowApplicationIcons" = "Toepassingspictogrammen weergeven";
 "OpenPreferencesWarning" = "⚠️ Druk op ⌘, (command+comma) om voorkeuren te openen wanneer de voettekst verborgen is.";
+"ShowColorSwatches" = "HEX-kleurstalen tonen";
+"ShowColorSwatchesTooltip" = "Toon een kleurstaal naast herkende HEX-kleurwaarden.\nStandaard: Ingeschakeld.";

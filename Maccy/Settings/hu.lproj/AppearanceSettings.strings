@@ -33,3 +33,5 @@
 "ShowFooter" = "Lábléc megjelenítése";
 "ShowApplicationIcons" = "Alkalmazás ikonok megjelenítése";
 "OpenPreferencesWarning" = "⚠️ Nyomd meg a ⌘, (command+comma) gombot a Preferenciák megnyitásához, ha a lábléc el van rejtve.";
+"ShowColorSwatches" = "HEX-színminták megjelenítése";
+"ShowColorSwatchesTooltip" = "Színminta megjelenítése a felismert HEX-színértékek mellett.\nAlapértelmezett: Bekapcsolva.";

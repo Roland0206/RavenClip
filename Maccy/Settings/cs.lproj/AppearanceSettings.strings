@@ -33,3 +33,5 @@
 "ShowFooter" = "Zobrazovat patičku";
 "ShowApplicationIcons" = "Zobrazení ikon aplikací";
 "OpenPreferencesWarning" = "⚠️ Stiskni ⌘, (command+comma) pro otevření předvoleb, když je skrytá patička.";
+"ShowColorSwatches" = "Zobrazovat vzorky barev HEX";
+"ShowColorSwatchesTooltip" = "Zobrazí vzorek barvy vedle rozpoznaných hodnot barev HEX.\nVýchozí: zapnuto.";

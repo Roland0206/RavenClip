@@ -56,6 +56,7 @@ struct PreviewSearchContent: Equatable {
 
 }
 
+typealias AccessoryImageGenerator = (String) -> NSImage?
 typealias ImageDimensionsExtractor = @Sendable (Data) -> ImageDimensions?
 
 @Observable
@@ -94,14 +95,16 @@ class HistoryItemDecorator: Identifiable, Hashable, HasVisibility {
     PreviewSearchContent(text: cachedPreviewSourceText, query: query)
   }
 
+  @ObservationIgnored private let accessoryImageGenerator: AccessoryImageGenerator
   @ObservationIgnored private var cachedAccessoryImage: NSImage?
   @ObservationIgnored private var cachedAccessoryImageTitle: String?
-  var accessoryImage: NSImage? {
+  func accessoryImage(showColorSwatches: Bool) -> NSImage? {
+    guard showColorSwatches else { return nil }
     guard cachedAccessoryImageTitle != title else {
       return cachedAccessoryImage
     }
 
-    cachedAccessoryImage = ColorImage.from(title)
+    cachedAccessoryImage = accessoryImageGenerator(title)
     cachedAccessoryImageTitle = title
     return cachedAccessoryImage
   }
@@ -132,12 +135,14 @@ class HistoryItemDecorator: Identifiable, Hashable, HasVisibility {
   init(
     _ item: HistoryItem,
     shortcuts: [KeyShortcut] = [],
+    accessoryImageGenerator: @escaping AccessoryImageGenerator = { ColorImage.from($0) },
     imageDimensionsExtractor: @escaping ImageDimensionsExtractor = { ImageDimensions(data: $0) }
   ) {
     self.item = item
     self.shortcuts = shortcuts
     self.title = item.title
     self.hasImage = item.imageData != nil
+    self.accessoryImageGenerator = accessoryImageGenerator
     self.imageDimensionsExtractor = imageDimensionsExtractor
     self.applicationImage = ApplicationImageCache.shared.getImage(item: item)
 
@@ -188,7 +193,7 @@ class HistoryItemDecorator: Identifiable, Hashable, HasVisibility {
         ensurePreviewImage()
       }
     } else {
-      _ = accessoryImage
+      _ = accessoryImage(showColorSwatches: Defaults[.showColorSwatches])
     }
   }
 

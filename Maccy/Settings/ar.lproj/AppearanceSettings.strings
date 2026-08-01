@@ -33,3 +33,5 @@
 "ShowFooter" = "إظهار التذييل";
 "ShowApplicationIcons" = "إظهار أيقونات التطبيقات";
 "OpenPreferencesWarning" = "⚠️ اضغط على ⌘، (command+comma) لفتح التفضيلات عندما يكون التذييل مخفيًا.";
+"ShowColorSwatches" = "عرض عينات ألوان HEX";
+"ShowColorSwatchesTooltip" = "اعرض عينة لون بجوار قيم ألوان HEX التي تم التعرّف عليها.\nالافتراضي: مفعّل.";

@@ -33,3 +33,5 @@
 "ShowFooter" = "Altbilgiyi göster";
 "ShowApplicationIcons" = "Uygulama simgelerini göster";
 "OpenPreferencesWarning" = "⚠️ Altbilgi gizliyken ayarları açmak için ⌘, (command+comma)'a basın.";
+"ShowColorSwatches" = "HEX renk örneklerini göster";
+"ShowColorSwatchesTooltip" = "Tanınan HEX renk değerlerinin yanında bir renk örneği göster.\nVarsayılan: Açık.";

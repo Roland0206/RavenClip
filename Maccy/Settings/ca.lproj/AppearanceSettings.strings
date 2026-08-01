@@ -33,3 +33,5 @@
 "ShowApplicationIcons" = "";
 "ShowFooter" = "";
 "OpenPreferencesWarning" = "";
+"ShowColorSwatches" = "Mostra mostres de color HEX";
+"ShowColorSwatchesTooltip" = "Mostra una mostra de color al costat dels valors de color HEX reconeguts.\nPer defecte: activat.";

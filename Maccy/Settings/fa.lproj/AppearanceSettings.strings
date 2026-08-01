@@ -33,3 +33,5 @@
 "ShowApplicationIcons" = "";
 "ShowFooter" = "";
 "OpenPreferencesWarning" = "";
+"ShowColorSwatches" = "نمایش نمونه‌رنگ‌های HEX";
+"ShowColorSwatchesTooltip" = "یک نمونه‌رنگ کنار مقادیر رنگ HEX شناسایی‌شده نمایش بده.\nپیش‌فرض: فعال.";

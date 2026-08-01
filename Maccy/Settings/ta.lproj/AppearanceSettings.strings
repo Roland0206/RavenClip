@@ -33,3 +33,5 @@
 "ShowApplicationIcons" = "";
 "ShowFooter" = "";
 "OpenPreferencesWarning" = "";
+"ShowColorSwatches" = "HEX வண்ண மாதிரிகளைக் காட்டு";
+"ShowColorSwatchesTooltip" = "அறியப்பட்ட HEX வண்ண மதிப்புகளுக்கு அருகில் வண்ண மாதிரியைக் காட்டு.\nஇயல்புநிலை: இயக்கப்பட்டது.";

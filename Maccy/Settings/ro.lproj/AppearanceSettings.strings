@@ -33,3 +33,5 @@
 "ShowApplicationIcons" = "Afișează iconițele aplicațiilor";
 "ShowFooter" = "Afișează subsolul";
 "OpenPreferencesWarning" = "⚠️ Apasă ⌘, (command+comma) pentru a deschide preferințele atunci când subsolul este ascuns.";
+"ShowColorSwatches" = "Afișează mostrele de culori HEX";
+"ShowColorSwatchesTooltip" = "Afișează o mostră de culoare lângă valorile de culoare HEX recunoscute.\nImplicit: Activat.";

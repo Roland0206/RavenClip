@@ -16,6 +16,8 @@ private struct PasteStackId: Hashable {
 }
 
 struct PasteStackItemView: View {
+  @Default(.showColorSwatches) private var showColorSwatches
+
   var stack: PasteStack
   var item: HistoryItemDecorator
   var index: Int?
@@ -27,7 +29,9 @@ struct PasteStackItemView: View {
       selectionId: stack.id,
       appIcon: item.applicationImage,
       image: index != nil ? item.thumbnailImage : nil,
-      accessoryImage: item.thumbnailImage != nil ? nil : ColorImage.from(item.title),
+      accessoryImage: item.thumbnailImage != nil
+        ? nil
+        : item.accessoryImage(showColorSwatches: showColorSwatches),
       attributedTitle: item.attributedTitle,
       shortcuts: [],
       isSelected: isSelected,

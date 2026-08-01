@@ -33,3 +33,5 @@
 "ShowApplicationIcons" = "Mostrar ícones de aplicações";
 "ShowFooter" = "Mostrar rodapé";
 "OpenPreferencesWarning" = "⚠️ Pressione ⌘, (command+comma) para abrir as preferências quando o rodapé estiver oculto.";
+"ShowColorSwatches" = "Mostrar amostras de cores HEX";
+"ShowColorSwatchesTooltip" = "Mostra uma amostra de cor junto aos valores de cores HEX reconhecidos.\nPredefinição: Ativado.";

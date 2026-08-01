@@ -33,3 +33,5 @@
 "ShowApplicationIcons" = "Montri bildsimbolojn de aplikaĵoj";
 "ShowFooter" = "";
 "OpenPreferencesWarning" = "";
+"ShowColorSwatches" = "Montri specimenojn de HEX-koloroj";
+"ShowColorSwatchesTooltip" = "Montru kolorspecimenon apud rekonitaj HEX-kolorvaloroj.\nDefaŭlte: Ŝaltita.";

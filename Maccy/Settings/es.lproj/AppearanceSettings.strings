@@ -33,3 +33,5 @@
 "ShowFooter" = "Mostrar footer";
 "ShowApplicationIcons" = "Mostrar iconos de aplicaciones";
 "OpenPreferencesWarning" = "⚠️ Presionar ⌘, (command+comma) para abrir las preferencias cuando el footer esté oculto.";
+"ShowColorSwatches" = "Mostrar muestras de color HEX";
+"ShowColorSwatchesTooltip" = "Muestra una muestra de color junto a los valores de color HEX reconocidos.\nPredeterminado: Activado.";

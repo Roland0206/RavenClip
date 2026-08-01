@@ -176,6 +176,11 @@ struct AppearanceSettingsPane: View {
         }
         .help(Text("ShowSpecialSymbolsTooltip", tableName: "AppearanceSettings"))
 
+        Defaults.Toggle(key: .showColorSwatches) {
+          Text("ShowColorSwatches", tableName: "AppearanceSettings")
+        }
+        .help(Text("ShowColorSwatchesTooltip", tableName: "AppearanceSettings"))
+
         HStack {
           Defaults.Toggle(key: .showInStatusBar) {
             Text("ShowMenuIcon", tableName: "AppearanceSettings")

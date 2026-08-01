@@ -33,3 +33,5 @@
 "ShowTitleBeforeSearchField" = "Qidiruv maydonidan oldin sarlavhani ko'rsatish";
 "ShowFooter" = "Pastgi qisimni ko'rsatish";
 "PinToTop" = "Yuqorida";
+"ShowColorSwatches" = "HEX rang namunalarini ko‘rsatish";
+"ShowColorSwatchesTooltip" = "Aniqlangan HEX rang qiymatlari yonida rang namunasini ko‘rsatadi.\nStandart: Yoqilgan.";

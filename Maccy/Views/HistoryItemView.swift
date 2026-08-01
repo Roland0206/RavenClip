@@ -31,6 +31,7 @@ struct HistoryItemView: View {
   }
 
   @Default(.autoOpenPreview) private var autoOpenPreview
+  @Default(.showColorSwatches) private var showColorSwatches
   @Environment(AppState.self) private var appState
 
   private var inlinePinVisible: Bool {
@@ -63,7 +64,9 @@ struct HistoryItemView: View {
       selectionId: item.id,
       appIcon: item.applicationImage,
       image: item.thumbnailImage,
-      accessoryImage: item.thumbnailImage != nil ? nil : item.accessoryImage,
+      accessoryImage: item.thumbnailImage != nil
+        ? nil
+        : item.accessoryImage(showColorSwatches: showColorSwatches),
       attributedTitle: item.attributedTitle,
       shortcuts: item.shortcuts,
       isSelected: item.isSelected,

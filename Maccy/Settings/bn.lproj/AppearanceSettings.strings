@@ -33,3 +33,5 @@
 "ShowApplicationIcons" = "";
 "ShowFooter" = "";
 "OpenPreferencesWarning" = "";
+"ShowColorSwatches" = "HEX রঙের নমুনা দেখান";
+"ShowColorSwatchesTooltip" = "শনাক্ত করা HEX রঙের মানের পাশে একটি রঙের নমুনা দেখান।\nডিফল্ট: চালু।";

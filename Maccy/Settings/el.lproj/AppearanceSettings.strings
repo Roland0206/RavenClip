@@ -33,3 +33,5 @@
 "ShowApplicationIcons" = "";
 "ShowFooter" = "";
 "OpenPreferencesWarning" = "";
+"ShowColorSwatches" = "Εμφάνιση δειγμάτων χρωμάτων HEX";
+"ShowColorSwatchesTooltip" = "Εμφάνιση δείγματος χρώματος δίπλα σε αναγνωρισμένες τιμές χρώματος HEX.\nΠροεπιλογή: Ενεργό.";

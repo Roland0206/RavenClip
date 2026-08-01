@@ -33,3 +33,5 @@
 "ShowFooter" = "แสดงส่วนท้าย";
 "OpenPreferencesWarning" = "⚠️ กด ⌘, (command+comma) เพื่อเปิดการตั้งค่าเมื่อส่วนท้ายซ่อน";
 "ShowApplicationIcons" = "แสดงไอคอนแอปพลิเคชั่น";
+"ShowColorSwatches" = "แสดงตัวอย่างสี HEX";
+"ShowColorSwatchesTooltip" = "แสดงตัวอย่างสีถัดจากค่าสี HEX ที่รู้จัก\nค่าเริ่มต้น: เปิด";
