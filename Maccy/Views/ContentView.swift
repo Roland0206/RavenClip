@@ -53,7 +53,11 @@ struct ContentView: View {
       }
       .frame(maxWidth: .infinity, alignment: .leading)
       .task {
-        try? await appState.history.load()
+        do {
+          try await appState.history.load()
+        } catch {
+          appState.history.logger.error("Failed to load history: \(error.localizedDescription)")
+        }
       }
     }
     .animation(.easeInOut(duration: 0.2), value: appState.searchVisible)

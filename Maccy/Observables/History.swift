@@ -150,7 +150,7 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
   func load() async throws {
     let page = try popupHistoryStore.loadInitialRows(recentLimit: Defaults[.popupRecentPageSize])
     popupRowsByMaterializedItemID.removeAll()
-    let results = try materialize(page.rows)
+    let results = materialize(page.rows)
     all = sorter.sort(results).map { HistoryItemDecorator($0) }
     items = all
     cachedPopupRowIDs = Set(page.rows.map(\.id))
@@ -190,7 +190,7 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
       let page = try popupHistoryStore.loadMoreRecentRows(after: cursor, limit: Defaults[.popupRecentPageSize])
       nextRecentRowsCursor = page.nextCursor
       let newRows = page.rows.filter { cachedPopupRowIDs.insert($0.id).inserted }
-      let decorators = try materialize(newRows).map { HistoryItemDecorator($0) }
+      let decorators = materialize(newRows).map { HistoryItemDecorator($0) }
       appendRecentDecorators(decorators)
       return !decorators.isEmpty
     } catch {
@@ -217,11 +217,16 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
   }
 
   @MainActor
-  private func materialize(_ rows: [PopupHistoryRow]) throws -> [HistoryItem] {
-    try rows.map { row in
-      let item = try popupHistoryStore.materialize(row)
-      popupRowsByMaterializedItemID[ObjectIdentifier(item)] = row
-      return item
+  private func materialize(_ rows: [PopupHistoryRow]) -> [HistoryItem] {
+    rows.compactMap { row in
+      do {
+        let item = try popupHistoryStore.materialize(row)
+        popupRowsByMaterializedItemID[ObjectIdentifier(item)] = row
+        return item
+      } catch {
+        logger.error("Failed to materialize history row \(row.id): \(error.localizedDescription)")
+        return nil
+      }
     }
   }
 
@@ -687,7 +692,7 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
       ))
       guard !Task.isCancelled, searchQuery == query else { return }
 
-      let results = try await materialize(page.rows)
+      let results = await materialize(page.rows)
       guard !Task.isCancelled, searchQuery == query else { return }
 
       items = results.map { item in

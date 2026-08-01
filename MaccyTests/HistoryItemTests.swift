@@ -412,6 +412,20 @@ class PopupHistoryStoreSeamTests: XCTestCase {
     XCTAssertEqual(history.items.map(\.item.title), ["newer", "older"])
   }
 
+  func testHistoryLoadKeepsHealthyRowsWhenOneRowCannotMaterialize() async throws {
+    let broken = historyItem("broken", lastCopiedAt: 2)
+    let healthy = historyItem("healthy", lastCopiedAt: 1)
+    let rows = [PopupHistoryRow(legacyItem: broken), PopupHistoryRow(legacyItem: healthy)]
+    popupStore.page = PopupHistoryPage(pinnedRows: [], recentRows: rows)
+    popupStore.failedMaterializationRowIDs.insert(rows[0].id)
+    let history = History(historyStore: legacyStore, popupHistoryStore: popupStore)
+
+    try await history.load()
+
+    XCTAssertEqual(popupStore.materializedRowIDs, rows.map(\.id))
+    XCTAssertEqual(history.items.map(\.item.title), ["healthy"])
+  }
+
   func testAvailablePinsReturnsAllSupportedPinsWhenStoreIsEmpty() {
     let history = History(historyStore: legacyStore, popupHistoryStore: popupStore)
 
@@ -638,6 +652,7 @@ class PopupHistoryStoreSeamTests: XCTestCase {
 }
 
 private enum RecordingPopupHistoryStoreError: Error {
+  case materializationFailed
   case searchFailed
 }
 
@@ -657,6 +672,7 @@ private final class RecordingPopupHistoryStore: PopupHistoryStore, ArchiveSearch
   var searchPages: [String: PopupHistorySearchPage] = [:]
   var searchDelays: [String: UInt64] = [:]
   var failedSearchQueries = Set<String>()
+  var failedMaterializationRowIDs = Set<String>()
   var page = PopupHistoryPage(pinnedRows: [], recentRows: [])
   var nextRecentPage = PopupHistoryRecentPage(rows: [], nextCursor: nil)
 
@@ -673,6 +689,9 @@ private final class RecordingPopupHistoryStore: PopupHistoryStore, ArchiveSearch
 
   func materialize(_ row: PopupHistoryRow) throws -> HistoryItem {
     materializedRowIDs.append(row.id)
+    if failedMaterializationRowIDs.contains(row.id) {
+      throw RecordingPopupHistoryStoreError.materializationFailed
+    }
     guard let item = row.materializeLegacyItem() else {
       throw PopupHistoryStoreError.unsupportedRow(row.id)
     }

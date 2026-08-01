@@ -263,6 +263,34 @@ final class ArchiveDatabaseTests: XCTestCase {
   }
 
   @MainActor
+  func testHistoryLoadKeepsInlineRowsWhenExternalPayloadFileIsMissing() async throws {
+    let payloadStore = ArchivePayloadStore(rootDirectory: tempDirectory.appending(path: "Payloads"))
+    let database = try ArchiveDatabase.open(
+      at: tempDirectory.appending(path: "Archive.sqlite"),
+      payloadStore: payloadStore,
+      inlinePayloadThresholdBytes: 4
+    )
+    try database.importLegacyHistoryItems([
+      historyItem(title: "Healthy", text: "ok", lastCopiedAt: 1),
+      historyItem(title: "Missing", text: "external payload", lastCopiedAt: 2)
+    ])
+    let snapshot = try database.archiveSnapshot()
+    let missingItem = try XCTUnwrap(snapshot.items.first { $0.title == "Missing" })
+    let relativePath = try XCTUnwrap(missingItem.representations.first?.relativePath)
+    try FileManager.default.removeItem(at: payloadStore.fileURL(forRelativePath: relativePath))
+    let store = ArchivePopupHistoryStore(database: database)
+    let history = History(
+      historyStore: RecordingLegacyHistoryStore(items: []),
+      popupHistoryStore: store
+    )
+
+    try await history.load()
+
+    XCTAssertEqual(history.items.map(\.item.title), ["Healthy"])
+    XCTAssertEqual(try store.loadInitialRows(recentLimit: 10).recentRows.count, 2)
+  }
+
+  @MainActor
   func testImportDeduplicatesExternalPayloadFilesByHash() throws {
     let payloadStore = ArchivePayloadStore(rootDirectory: tempDirectory.appending(path: "Payloads"))
     let database = try ArchiveDatabase.open(
