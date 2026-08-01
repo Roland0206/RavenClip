@@ -307,6 +307,8 @@ class ClipboardTests: XCTestCase {
 
     let item = NSPasteboardItem()
     item.setString("foo", forType: .string)
+    item.setData(image.tiffRepresentation!, forType: .heic)
+    item.setData(image.tiffRepresentation!, forType: .jpeg)
     item.setData(image.tiffRepresentation!, forType: .tiff)
     item.setData("file://foo.bar".data(using: .utf8)!, forType: .fileURL)
 

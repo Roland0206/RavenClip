@@ -4,6 +4,8 @@ import Sparkle
 import SwiftUI
 
 class AppDelegate: NSObject, NSApplicationDelegate {
+  static let jpegHeicCaptureMigrationKey = "2026-08-01-jpeg-heic-capture"
+
   var panel: FloatingPanel<ContentView>!
 
   @objc
@@ -134,7 +136,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     isSystemTerminating = true
   }
 
-  private func migrateUserDefaults() {
+  func migrateUserDefaults() {
     if Defaults[.migrations]["2024-07-01-version-2"] != true {
       // Start 2.x from scratch.
       Defaults.reset(.migrations)
@@ -155,6 +157,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         Defaults[.previewDelay] = 200
       }
       Defaults[.migrations]["2026-07-12-preview-delay-200"] = true
+    }
+
+    if Defaults[.migrations][Self.jpegHeicCaptureMigrationKey] != true {
+      if !Defaults[.enabledPasteboardTypes].isDisjoint(with: StorageType.images.types) {
+        Defaults[.enabledPasteboardTypes].formUnion(StorageType.images.types)
+      }
+      Defaults[.migrations][Self.jpegHeicCaptureMigrationKey] = true
     }
 
     // The following defaults are not used in Maccy 2.x
