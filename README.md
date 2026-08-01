@@ -1,12 +1,22 @@
+> [!WARNING]
+> **Beware of fake websites impersonating Maccy.** Malicious sites such as `maccyapp.net` and
+> `maccyapp.com` distribute malware disguised as Maccy. [**maccy.app**](https://maccy.app) is the
+> **only official upstream website**.
+>
+> This repository, `Roland0206/Maccy`, is an **independent fork**.
+> It is **not an official upstream distribution**. Download official upstream builds only from
+> [upstream GitHub Releases](https://github.com/p0deje/Maccy/releases/latest),
+> or fork builds only from [this fork's GitHub Releases](https://github.com/Roland0206/Maccy/releases).
+> Do not download Maccy from the malicious domains named above.
 
 <img width="128px" src="https://maccy.app/img/maccy/Logo.png" alt="Logo" />
 
-# [Maccy](https://maccy.app)
+# Maccy (independent fork)
 
-[![Downloads](https://img.shields.io/github/downloads/p0deje/Maccy/total.svg)](https://github.com/p0deje/Maccy/releases/latest)
-[![Build Status](https://img.shields.io/bitrise/716921b669780314/master?token=3pMiCb5dpFzlO-7jTYtO3Q)](https://app.bitrise.io/app/716921b669780314)
+[![Upstream Downloads](https://img.shields.io/github/downloads/p0deje/Maccy/total.svg)](https://github.com/p0deje/Maccy/releases/latest)
+[![Upstream Build Status](https://img.shields.io/bitrise/716921b669780314/master?token=3pMiCb5dpFzlO-7jTYtO3Q)](https://app.bitrise.io/app/716921b669780314)
 
-Maccy is a lightweight clipboard manager for macOS. It keeps the history of what you copy
+This fork tracks Maccy, a lightweight clipboard manager for macOS. It keeps the history of what you copy
 and lets you quickly navigate, search, and use previous clipboard contents.
 
 Maccy works on macOS Sonoma 14 or higher.
@@ -43,11 +53,18 @@ Maccy works on macOS Sonoma 14 or higher.
 
 ## Install
 
-Download the latest version from the [releases](https://github.com/p0deje/Maccy/releases/latest) page, or use [Homebrew](https://brew.sh/):
+For the official upstream app, download from [maccy.app](https://maccy.app), use the
+[upstream GitHub Releases](https://github.com/p0deje/Maccy/releases/latest), or install the
+upstream Homebrew package:
 
 ```sh
 brew install maccy
 ```
+
+For builds from this independent fork, use only
+[`Roland0206/Maccy` GitHub Releases](https://github.com/Roland0206/Maccy/releases).
+That page may be empty when this fork has no published binary release. Do not treat downloads from
+other websites as fork releases.
 
 ## Usage
 
