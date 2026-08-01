@@ -1156,6 +1156,48 @@ final class ArchiveDatabaseTests: XCTestCase {
   }
 
   @MainActor
+  func testHistoryDuplicateReplacementCleansPreviewResourcesAndSurvivesReload() async throws {
+    let database = try ArchiveDatabase.open(at: tempDirectory.appending(path: "Archive.sqlite"))
+    let store = ArchivePopupHistoryStore(database: database)
+    let legacyStore = RecordingLegacyHistoryStore(items: [])
+    let first = historyItem(title: "First", text: "same", lastCopiedAt: 100, pin: "p")
+    first.application = "com.example.First"
+    try database.importLegacyHistoryItems([first])
+    let history = History(historyStore: legacyStore, popupHistoryStore: store)
+    try await history.load()
+    let removedDecorator = try XCTUnwrap(history.items.first)
+    let thumbnailTask = Task<(), Error> { try await Task.sleep(for: .seconds(60)) }
+    let previewTask = Task<(), Error> { try await Task.sleep(for: .seconds(60)) }
+    removedDecorator.thumbnailImageGenerationTask = thumbnailTask
+    removedDecorator.previewImageGenerationTask = previewTask
+    removedDecorator.thumbnailImage = NSImage(size: NSSize(width: 1, height: 1))
+    removedDecorator.previewImage = NSImage(size: NSSize(width: 1, height: 1))
+
+    let second = historyItem(title: "Second", text: "same", lastCopiedAt: 200)
+    second.application = "com.example.Second"
+    history.add(second)
+
+    XCTAssertTrue(thumbnailTask.isCancelled)
+    XCTAssertTrue(previewTask.isCancelled)
+    XCTAssertNil(removedDecorator.thumbnailImageGenerationTask)
+    XCTAssertNil(removedDecorator.previewImageGenerationTask)
+    XCTAssertNil(removedDecorator.thumbnailImage)
+    XCTAssertNil(removedDecorator.previewImage)
+    XCTAssertFalse(history.items.contains(removedDecorator))
+
+    let reloadedHistory = History(historyStore: legacyStore, popupHistoryStore: store)
+    try await reloadedHistory.load()
+    let reloadedItem = try XCTUnwrap(reloadedHistory.items.first?.item)
+    XCTAssertEqual(reloadedHistory.items.count, 1)
+    XCTAssertEqual(reloadedItem.firstCopiedAt, Date(timeIntervalSince1970: 99))
+    XCTAssertEqual(reloadedItem.lastCopiedAt, Date(timeIntervalSince1970: 200))
+    XCTAssertEqual(reloadedItem.numberOfCopies, 2)
+    XCTAssertEqual(reloadedItem.pin, "p")
+    XCTAssertEqual(reloadedItem.title, "First")
+    XCTAssertEqual(reloadedItem.application, "com.example.First")
+  }
+
+  @MainActor
   func testArchivePopupHistoryStoreDeletesVisibleRows() throws {
     let database = try ArchiveDatabase.open(at: tempDirectory.appending(path: "Archive.sqlite"))
     try database.importLegacyHistoryItems([

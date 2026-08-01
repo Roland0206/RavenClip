@@ -678,7 +678,10 @@ class DuplicateCandidateLookupTests: XCTestCase {
     Defaults[.size] = 10
     Defaults[.sortBy] = .firstCopiedAt
     store.reset()
-    history = History(historyStore: store)
+    history = History(
+      historyStore: store,
+      popupHistoryStore: SwiftDataPopupHistoryStore(historyStore: store)
+    )
   }
 
   override func tearDownWithError() throws {
@@ -704,6 +707,38 @@ class DuplicateCandidateLookupTests: XCTestCase {
     XCTAssertEqual(added.item.numberOfCopies, 4)
     XCTAssertEqual(added.item.title, "Existing title")
     XCTAssertEqual(added.item.application, "Xcode.app")
+  }
+
+  func testDuplicateCandidateCleansPreviewResourcesBeforeStorageDeletion() {
+    let existing = historyItem("foo")
+    let removedDecorator = history.add(existing)
+    let thumbnailTask = Task<(), Error> { try await Task.sleep(for: .seconds(60)) }
+    let previewTask = Task<(), Error> { try await Task.sleep(for: .seconds(60)) }
+    removedDecorator.thumbnailImageGenerationTask = thumbnailTask
+    removedDecorator.previewImageGenerationTask = previewTask
+    removedDecorator.thumbnailImage = NSImage(size: NSSize(width: 1, height: 1))
+    removedDecorator.previewImage = NSImage(size: NSSize(width: 1, height: 1))
+    store.duplicateCandidates = [existing]
+
+    var deletedExpectedItem = false
+    var tasksCancelledBeforeDeletion = false
+    var resourcesReleasedBeforeDeletion = false
+    store.onDelete = { deletedItem in
+      deletedExpectedItem = deletedItem === existing
+      tasksCancelledBeforeDeletion = thumbnailTask.isCancelled && previewTask.isCancelled
+      resourcesReleasedBeforeDeletion =
+        removedDecorator.thumbnailImageGenerationTask == nil &&
+        removedDecorator.previewImageGenerationTask == nil &&
+        removedDecorator.thumbnailImage == nil &&
+        removedDecorator.previewImage == nil
+    }
+
+    history.add(historyItem("foo"))
+
+    XCTAssertTrue(deletedExpectedItem)
+    XCTAssertTrue(tasksCancelledBeforeDeletion)
+    XCTAssertTrue(resourcesReleasedBeforeDeletion)
+    XCTAssertFalse(history.items.contains(removedDecorator))
   }
 
   func testSubsetDuplicateCandidateUsesExistingSupersetContents() {
@@ -759,11 +794,13 @@ class DuplicateCandidateLookupTests: XCTestCase {
 private final class DuplicateCandidateHistoryStore: LegacyHistoryStore {
   var didLoadDuplicateCandidates = false
   var duplicateCandidates: [HistoryItem] = []
+  var onDelete: ((HistoryItem) -> Void)?
   private var items: [HistoryItem] = []
 
   func reset() {
     didLoadDuplicateCandidates = false
     duplicateCandidates = []
+    onDelete = nil
     items = []
   }
 
@@ -781,6 +818,7 @@ private final class DuplicateCandidateHistoryStore: LegacyHistoryStore {
   }
 
   func delete(_ item: HistoryItem) throws {
+    onDelete?(item)
     items.removeAll { $0 === item }
   }
 

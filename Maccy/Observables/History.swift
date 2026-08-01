@@ -275,8 +275,11 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
         item.application = existingHistoryItem.application
       }
       logger.info("Removing duplicate item '\(item.title)'")
-      try? historyStore.delete(existingHistoryItem)
       removedItemIndex = all.firstIndex(where: { $0.item == existingHistoryItem })
+      if let removedItemIndex {
+        cleanup(all[removedItemIndex])
+      }
+      try? historyStore.delete(existingHistoryItem)
       if let removedItemIndex {
         all.remove(at: removedItemIndex)
       }
@@ -328,7 +331,9 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
 
       let materializedItem = try popupHistoryStore.materialize(result.row)
       if let existingIndex = all.firstIndex(where: { popupRow(for: $0)?.id == result.row.id }) {
-        let existingItem = all.remove(at: existingIndex)
+        let existingItem = all[existingIndex]
+        cleanup(existingItem)
+        all.remove(at: existingIndex)
         popupRowsByMaterializedItemID.removeValue(forKey: ObjectIdentifier(existingItem.item))
       } else if result.inserted {
         Task {
