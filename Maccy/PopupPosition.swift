@@ -76,6 +76,37 @@ enum SidebarSize: String, CaseIterable, Identifiable, CustomStringConvertible, D
   }
 }
 
+enum PopupGeometry {
+  static func constrainedOrigin(
+    _ origin: NSPoint,
+    size: NSSize,
+    visibleFrame: NSRect?
+  ) -> NSPoint {
+    guard let visibleFrame else { return origin }
+
+    let maximumX = max(visibleFrame.minX, visibleFrame.maxX - size.width)
+    let maximumY = max(visibleFrame.minY, visibleFrame.maxY - size.height)
+    return NSPoint(
+      x: min(max(origin.x, visibleFrame.minX), maximumX),
+      y: min(max(origin.y, visibleFrame.minY), maximumY)
+    )
+  }
+}
+
+enum PopupPresentation {
+  static func shouldOpen(
+    isPresented: Bool,
+    isOnActiveSpace: Bool,
+    currentScreenFrame: NSRect?,
+    targetScreenFrame: NSRect?
+  ) -> Bool {
+    guard isPresented else { return true }
+    guard isOnActiveSpace else { return true }
+    guard let targetScreenFrame else { return false }
+    return currentScreenFrame != targetScreenFrame
+  }
+}
+
 enum PopupPosition: String, CaseIterable, Identifiable, CustomStringConvertible, Defaults.Serializable {
   case cursor
   case statusItem
@@ -84,6 +115,11 @@ enum PopupPosition: String, CaseIterable, Identifiable, CustomStringConvertible,
   case lastPosition
 
   var id: Self { self }
+
+  var targetScreenFrameForShortcut: NSRect? {
+    guard self == .cursor else { return nil }
+    return Self.screen(containing: NSEvent.mouseLocation)?.frame
+  }
 
   var description: String {
     switch self {
@@ -100,7 +136,6 @@ enum PopupPosition: String, CaseIterable, Identifiable, CustomStringConvertible,
     }
   }
 
-  // swiftlint:disable:next cyclomatic_complexity
   func origin(size: NSSize, statusBarButton: NSStatusBarButton?) -> NSPoint {
     switch self {
     case .center:
@@ -112,16 +147,16 @@ enum PopupPosition: String, CaseIterable, Identifiable, CustomStringConvertible,
         return NSRect.centered(ofSize: size, in: frame).origin
       }
     case .statusItem:
-      if let statusBarButton, let screen = NSScreen.main {
+      if let statusBarButton {
         let rectInWindow = statusBarButton.convert(statusBarButton.bounds, to: nil)
         if let screenRect = statusBarButton.window?.convertToScreen(rectInWindow) {
-          var topLeftPoint = NSPoint(x: screenRect.minX, y: screenRect.minY - size.height)
-          // Ensure that window doesn't spill over to the right screen.
-          if (topLeftPoint.x + size.width) > screen.frame.maxX {
-            topLeftPoint.x = screen.frame.maxX - size.width
-          }
-
-          return topLeftPoint
+          let topLeftPoint = NSPoint(x: screenRect.minX, y: screenRect.minY - size.height)
+          let screen = statusBarButton.window?.screen ?? NSScreen.main
+          return PopupGeometry.constrainedOrigin(
+            topLeftPoint,
+            size: size,
+            visibleFrame: screen?.visibleFrame
+          )
         }
       }
     case .lastPosition:
@@ -136,8 +171,17 @@ enum PopupPosition: String, CaseIterable, Identifiable, CustomStringConvertible,
       break
     }
 
-    var point = NSEvent.mouseLocation
-    point.y -= size.height
-    return point
+    let mouseLocation = NSEvent.mouseLocation
+    let point = NSPoint(x: mouseLocation.x, y: mouseLocation.y - size.height)
+    let screen = Self.screen(containing: mouseLocation)
+    return PopupGeometry.constrainedOrigin(
+      point,
+      size: size,
+      visibleFrame: screen?.visibleFrame
+    )
+  }
+
+  private static func screen(containing point: NSPoint) -> NSScreen? {
+    NSScreen.screens.first { NSMouseInRect(point, $0.frame, false) }
   }
 }

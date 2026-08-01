@@ -1,6 +1,17 @@
 import Defaults
 import SwiftUI
 
+func popupWindowLevel(for displayMode: PopupDisplayMode) -> NSWindow.Level {
+  switch displayMode {
+  case .dialog:
+    // Chrome autofill uses layer 999; screenSaver is 1000.
+    return .screenSaver
+  case .sidebar:
+    // Keep persistent sidebars below higher-level system UI.
+    return .statusBar
+  }
+}
+
 private extension NSRect {
   func isApproximatelyEqual(to frame: NSRect) -> Bool {
     abs(origin.x - frame.origin.x) < 1 &&
@@ -47,7 +58,7 @@ class FloatingPanel<Content: View>: NSPanel, NSWindowDelegate {
 
     animationBehavior = .none
     isFloatingPanel = true
-    level = .statusBar
+    level = popupWindowLevel(for: Defaults[.popupDisplayMode])
     collectionBehavior = [.auxiliary, .stationary, .moveToActiveSpace, .fullScreenAuxiliary]
     titleVisibility = .hidden
     titlebarAppearsTransparent = true
@@ -83,6 +94,7 @@ class FloatingPanel<Content: View>: NSPanel, NSWindowDelegate {
 
   func open(height: CGFloat, at popupPosition: PopupPosition = Defaults[.popupPosition]) {
     shouldResizeWithoutAnimation = true
+    level = popupWindowLevel(for: Defaults[.popupDisplayMode])
 
     if let sidebarFrame = frameForSidebar(height: height) {
       setFrame(sidebarFrame, display: false)

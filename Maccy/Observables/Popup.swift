@@ -86,7 +86,14 @@ class Popup {
   }
 
   func isClosed() -> Bool {
-    AppState.shared.appDelegate?.panel.isPresented != true
+    guard let panel = AppState.shared.appDelegate?.panel else { return true }
+
+    return PopupPresentation.shouldOpen(
+      isPresented: panel.isPresented,
+      isOnActiveSpace: panel.isOnActiveSpace,
+      currentScreenFrame: panel.screen?.frame,
+      targetScreenFrame: Defaults[.popupPosition].targetScreenFrameForShortcut
+    )
   }
 
   func preferredHeight(for newHeight: CGFloat) -> CGFloat {
@@ -123,15 +130,21 @@ class Popup {
   }
 
   private func handleFirstKeyDown() {
-    if isClosed() {
-      open(height: height)
-      state = .opening
+    if openOnCurrentTargetIfNeeded() {
       KeyboardShortcuts.disable(.popup)  // Handle events via eventsMonitor. Re-enable on popup close
       return
     }
 
     // Maccy was not opened via shortcut. We assume toggle mode and close it
     close()
+  }
+
+  private func openOnCurrentTargetIfNeeded() -> Bool {
+    guard isClosed() else { return false }
+
+    open(height: height)
+    state = .opening
+    return true
   }
 
   private func handleEvent(_ event: NSEvent) -> NSEvent? {
@@ -147,6 +160,10 @@ class Popup {
 
   private func handleKeyDown(_ event: NSEvent) -> NSEvent? {
     if isHotKeyCode(Int(event.keyCode)) {
+      if openOnCurrentTargetIfNeeded() {
+        return nil
+      }
+
       if let item = History.shared.pressedShortcutItem {
         AppState.shared.navigator.select(item: item)
         Task { @MainActor in
