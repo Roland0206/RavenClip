@@ -7,3 +7,4 @@
 "DeleteKey" = "Pressione {deleteKey} para excluir.";
 "PreviewKey" = "Pressione {previewKey} para alternar a pré-visualização.";
 "CopyExtractedText" = "Copiar texto extraído.";
+"Dimensions" = "Dimensões:";

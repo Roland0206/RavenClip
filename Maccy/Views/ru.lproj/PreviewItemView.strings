@@ -7,3 +7,4 @@
 "DeleteKey" = "Нажмите {deleteKey}, чтобы удалить.";
 "PreviewKey" = "Нажмите {previewKey} для переключения предпросмотра.";
 "CopyExtractedText" = "Скопировать извлеченный текст.";
+"Dimensions" = "Размеры:";

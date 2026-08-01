@@ -72,6 +72,21 @@ struct PreviewItemView: View {
         }
       }
 
+      if item.hasImage {
+        AsyncView<ImageDimensions?, _, _>(id: item.id) {
+          await item.asyncGetImageDimensions()
+        } content: { dimensions in
+          if let dimensions {
+            HStack(spacing: 3) {
+              Text("Dimensions", tableName: "PreviewItemView")
+              Text(dimensions.displayValue)
+            }
+          }
+        } placeholder: {
+          EmptyView()
+        }
+      }
+
       HStack(spacing: 3) {
         Text("FirstCopyTime", tableName: "PreviewItemView")
         Text(item.item.firstCopiedAt, style: .date)

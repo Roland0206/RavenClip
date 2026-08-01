@@ -2,6 +2,33 @@ import AppKit.NSImage
 import Foundation
 import ImageIO
 
+struct ImageDimensions: Equatable, Sendable {
+  let width: Int
+  let height: Int
+
+  init(width: Int, height: Int) {
+    self.width = width
+    self.height = height
+  }
+
+  init?(data: Data) {
+    let options = [kCGImageSourceShouldCache: false] as CFDictionary
+    guard let source = CGImageSourceCreateWithData(data as CFData, options),
+          let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+          let width = properties[kCGImagePropertyPixelWidth] as? NSNumber,
+          let height = properties[kCGImagePropertyPixelHeight] as? NSNumber,
+          width.intValue > 0,
+          height.intValue > 0 else {
+      return nil
+    }
+
+    self.width = width.intValue
+    self.height = height.intValue
+  }
+
+  var displayValue: String { "\(width)×\(height)" }
+}
+
 // Based on https://stackoverflow.com/questions/73062803/resizing-nsimage-keeping-aspect-ratio-reducing-the-image-size-while-trying-to-sc.
 extension NSImage {
   static func downsampled(data: Data, to targetSize: NSSize) -> NSImage? {

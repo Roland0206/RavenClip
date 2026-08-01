@@ -56,6 +56,8 @@ struct PreviewSearchContent: Equatable {
 
 }
 
+typealias ImageDimensionsExtractor = @Sendable (Data) -> ImageDimensions?
+
 @Observable
 class HistoryItemDecorator: Identifiable, Hashable, HasVisibility {
   static func == (lhs: HistoryItemDecorator, rhs: HistoryItemDecorator) -> Bool {
@@ -104,6 +106,11 @@ class HistoryItemDecorator: Identifiable, Hashable, HasVisibility {
     return cachedAccessoryImage
   }
 
+  // Image metadata follows decorator identity; content replacement creates a new decorator.
+  @ObservationIgnored private let imageDimensionsExtractor: ImageDimensionsExtractor
+  @ObservationIgnored private var imageDimensionsTask: Task<ImageDimensions?, Never>?
+  @ObservationIgnored private var cachedImageDimensions: ImageDimensions?
+  @ObservationIgnored private var didLoadImageDimensions = false
   @ObservationIgnored var previewImageGenerationTask: Task<(), Error>?
   @ObservationIgnored var thumbnailImageGenerationTask: Task<(), Error>?
   var previewImage: NSImage?
@@ -122,11 +129,16 @@ class HistoryItemDecorator: Identifiable, Hashable, HasVisibility {
 
   private(set) var item: HistoryItem
 
-  init(_ item: HistoryItem, shortcuts: [KeyShortcut] = []) {
+  init(
+    _ item: HistoryItem,
+    shortcuts: [KeyShortcut] = [],
+    imageDimensionsExtractor: @escaping ImageDimensionsExtractor = { ImageDimensions(data: $0) }
+  ) {
     self.item = item
     self.shortcuts = shortcuts
     self.title = item.title
     self.hasImage = item.imageData != nil
+    self.imageDimensionsExtractor = imageDimensionsExtractor
     self.applicationImage = ApplicationImageCache.shared.getImage(item: item)
 
     synchronizeItemPin()
@@ -318,5 +330,32 @@ class HistoryItemDecorator: Identifiable, Hashable, HasVisibility {
         self.synchronizeItemTitle()
       }
     }
+  }
+}
+
+extension HistoryItemDecorator {
+  @MainActor
+  func asyncGetImageDimensions() async -> ImageDimensions? {
+    if didLoadImageDimensions {
+      return cachedImageDimensions
+    }
+
+    if imageDimensionsTask == nil {
+      guard let data = item.imageData else {
+        didLoadImageDimensions = true
+        return nil
+      }
+      let extractor = imageDimensionsExtractor
+      imageDimensionsTask = Task.detached(priority: .utility) {
+        extractor(data)
+      }
+    }
+
+    guard let task = imageDimensionsTask else { return nil }
+    let dimensions = await task.value
+    cachedImageDimensions = dimensions
+    didLoadImageDimensions = true
+    imageDimensionsTask = nil
+    return dimensions
   }
 }

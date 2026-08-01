@@ -7,3 +7,4 @@
 "DeleteKey" = "Apasă {deleteKey} pentru a șterge.";
 "PreviewKey" = "Apasă {previewKey} pentru a comuta previzualizarea.";
 "CopyExtractedText" = "Copiază textul extras.";
+"Dimensions" = "Dimensiuni:";
