@@ -225,10 +225,7 @@ struct AppearanceSettingsPane: View {
         Defaults.Toggle(key: .showFooter) {
           Text("ShowFooter", tableName: "AppearanceSettings")
         }
-        Text("OpenPreferencesWarning", tableName: "AppearanceSettings")
-          .opacity(showFooter ? 0 : 1)
-          .controlSize(.small)
-          .foregroundStyle(.gray)
+        OpenPreferencesWarningView(showFooter: showFooter)
       }
     }
     .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in
@@ -269,6 +266,31 @@ struct AppearanceSettingsPane: View {
     case _:
       return screens[screenIndex - 1].localizedName
     }
+  }
+}
+
+struct OpenPreferencesWarningView: View {
+  let showFooter: Bool
+  let text: LocalizedStringKey
+
+  init(
+    showFooter: Bool,
+    text: LocalizedStringKey = "OpenPreferencesWarning"
+  ) {
+    self.showFooter = showFooter
+    self.text = text
+  }
+
+  var warningOpacity: Double {
+    showFooter ? 0 : 1
+  }
+
+  var body: some View {
+    Text(text, tableName: "AppearanceSettings")
+      .fixedSize(horizontal: false, vertical: true)
+      .opacity(warningOpacity)
+      .controlSize(.small)
+      .foregroundStyle(.gray)
   }
 }
 
