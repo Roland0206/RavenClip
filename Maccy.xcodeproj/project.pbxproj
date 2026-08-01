@@ -28,8 +28,8 @@
 		2F578C432EFFE8920088B759 /* SlideoutView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F578C412EFFE8920088B759 /* SlideoutView.swift */; };
 		2F6A00022F30000000000005 /* ArchiveDatabase.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F6A00012F30000000000005 /* ArchiveDatabase.swift */; };
 		2F6A00042F30000000000005 /* ArchiveDatabaseTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F6A00032F30000000000005 /* ArchiveDatabaseTests.swift */; };
-		2F6A00082F30000000000008 /* AppDelegateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F6A00092F30000000000009 /* AppDelegateTests.swift */; };
 		2F6A00072F30000000000005 /* GRDB in Frameworks */ = {isa = PBXBuildFile; productRef = 2F6A00062F30000000000005 /* GRDB */; };
+		2F6A00082F30000000000008 /* AppDelegateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F6A00092F30000000000009 /* AppDelegateTests.swift */; };
 		2F6A00112F30001100000001 /* ArchiveMode.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F6A00102F30001100000001 /* ArchiveMode.swift */; };
 		2F6A00132F30001100000001 /* ArchiveModeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F6A00122F30001100000001 /* ArchiveModeView.swift */; };
 		2F6A00152F30001100000001 /* ArchiveModeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F6A00142F30001100000001 /* ArchiveModeTests.swift */; };
@@ -956,7 +956,6 @@
 					};
 					DA360DAF1E3DF137005C6F6B = {
 						CreatedOnToolsVersion = 8.2.1;
-						DevelopmentTeam = MN3X4648SC;
 						LastSwiftMigration = 1020;
 						ProvisioningStyle = Automatic;
 						TestTargetID = DAEE38421E3DBEB100DD2966;
@@ -1594,7 +1593,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
 				DEAD_CODE_STRIPPING = YES;
-				DEVELOPMENT_TEAM = MN3X4648SC;
+				DEVELOPMENT_TEAM = 8SWVUGWCDC;
 				INFOPLIST_FILE = MaccyTests/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
