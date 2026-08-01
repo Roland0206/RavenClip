@@ -77,6 +77,31 @@ class HistoryItemDecoratorTests: XCTestCase { // swiftlint:disable:this type_bod
     XCTAssertEqual(itemDecorator.thumbnailImage!.size, NSSize(width: 40, height: 40))
   }
 
+  func testCopyExtractedTextActionEnabledForRecognizedImageText() {
+    let item = historyItemDecorator(NSImage(named: "NSInfo")!, recognizedText: "recognized\ntext")
+    let action = CopyExtractedTextAction(selection: Selection(items: [item]))
+
+    XCTAssertTrue(action.isVisible)
+    XCTAssertFalse(action.isDisabled)
+    XCTAssertEqual(action.text, "recognized\ntext")
+  }
+
+  func testCopyExtractedTextActionDisabledUntilImageTextIsRecognized() {
+    let item = historyItemDecorator(NSImage(named: "NSInfo")!, recognizedText: " \n ")
+    let action = CopyExtractedTextAction(selection: Selection(items: [item]))
+
+    XCTAssertTrue(action.isVisible)
+    XCTAssertTrue(action.isDisabled)
+    XCTAssertNil(action.text)
+  }
+
+  func testCopyExtractedTextActionHiddenForTextItems() {
+    let action = CopyExtractedTextAction(selection: Selection(items: [historyItemDecorator("text")]))
+
+    XCTAssertFalse(action.isVisible)
+    XCTAssertTrue(action.isDisabled)
+  }
+
   func testFile() {
     let url = URL(fileURLWithPath: "/tmp/foo.bar")
     let itemDecorator = historyItemDecorator(url)
@@ -271,7 +296,10 @@ class HistoryItemDecoratorTests: XCTestCase { // swiftlint:disable:this type_bod
     return HistoryItemDecorator(item)
   }
 
-  private func historyItemDecorator(_ value: NSImage) -> HistoryItemDecorator {
+  private func historyItemDecorator(
+    _ value: NSImage,
+    recognizedText: String = ""
+  ) -> HistoryItemDecorator {
     let contents = [
       HistoryItemContent(
         type: NSPasteboard.PasteboardType.tiff.rawValue,
@@ -281,7 +309,7 @@ class HistoryItemDecoratorTests: XCTestCase { // swiftlint:disable:this type_bod
     let item = HistoryItem()
     Storage.shared.context.insert(item)
     item.contents = contents
-    item.title = item.generateTitle()
+    item.title = recognizedText
     item.application = "com.apple.finder"
     item.firstCopiedAt = firstCopiedAt
     item.lastCopiedAt = lastCopiedAt

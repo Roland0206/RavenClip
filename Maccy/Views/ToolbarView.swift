@@ -64,6 +64,37 @@ struct ToolbarButton<Label: View>: View {
 
 }
 
+struct CopyExtractedTextAction {
+  let selection: Selection<HistoryItemDecorator>
+
+  private var selectedImageItem: HistoryItemDecorator? {
+    guard selection.count == 1,
+          let item = selection.first,
+          item.hasImage else {
+      return nil
+    }
+
+    return item
+  }
+
+  var isVisible: Bool { selectedImageItem != nil }
+
+  var text: String? {
+    guard let item = selectedImageItem else { return nil }
+
+    let trimmedText = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
+    return trimmedText.isEmpty ? nil : item.title
+  }
+
+  var isDisabled: Bool { text == nil }
+
+  @MainActor
+  func perform() {
+    guard let text else { return }
+    Clipboard.shared.copyInMaccy(text)
+  }
+}
+
 struct ToolbarView: View {
   @State private var appState = AppState.shared
 
@@ -82,10 +113,30 @@ struct ToolbarView: View {
       && appState.navigator.selection.items.contains { !$0.isPinned }
   }
 
+  private var copyExtractedTextAction: CopyExtractedTextAction {
+    CopyExtractedTextAction(selection: appState.navigator.selection)
+  }
+
   var body: some View {
     HStack {
       if !appState.navigator.selection.isEmpty {
         Spacer()
+
+        if copyExtractedTextAction.isVisible {
+          ToolbarButton {
+            copyExtractedTextAction.perform()
+          } label: {
+            Label {
+              Text("CopyExtractedText", tableName: "PreviewItemView")
+            } icon: {
+              Image(systemName: "text.viewfinder")
+            }
+            .labelStyle(.iconOnly)
+          }
+          .help(Text("CopyExtractedText", tableName: "PreviewItemView"))
+          .accessibilityLabel(Text("CopyExtractedText", tableName: "PreviewItemView"))
+          .disabled(copyExtractedTextAction.isDisabled)
+        }
 
         ToolbarButton {
           withAnimation {

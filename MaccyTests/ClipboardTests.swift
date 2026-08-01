@@ -225,6 +225,22 @@ class ClipboardTests: XCTestCase {
   }
 
   @MainActor
+  func testCopyStringInMaccyUsesProvenanceWithoutCreatingHistoryItem() {
+    var copiedItems: [HistoryItem] = []
+    clipboard.onNewCopy { copiedItems.append($0) }
+
+    clipboard.copyInMaccy("recognized text")
+
+    XCTAssertEqual(pasteboard.string(forType: .string), "recognized text")
+    XCTAssertEqual(pasteboard.string(forType: .fromMaccy), "")
+    XCTAssertEqual(
+      pasteboard.string(forType: .source),
+      NSPasteboard.PasteboardType.fromMaccy.rawValue
+    )
+    XCTAssertTrue(copiedItems.isEmpty)
+  }
+
+  @MainActor
   func testCopyWithoutFormatting() {
     let contents = [
       HistoryItemContent(type: stringType.rawValue, value: "foo".data(using: .utf8)!),

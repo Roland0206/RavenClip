@@ -59,9 +59,11 @@ class Clipboard {
   }
 
   @MainActor
-  func copy(_ string: String) {
+  func copyInMaccy(_ string: String) {
     pasteboard.clearContents()
     pasteboard.setString(string, forType: .string)
+    pasteboard.setString("", forType: .fromMaccy)
+    pasteboard.setString(NSPasteboard.PasteboardType.fromMaccy.rawValue, forType: .source)
     sync()
     checkForChangesInPasteboard()
   }
@@ -143,25 +145,18 @@ class Clipboard {
 
   @objc
   @MainActor
-  func checkForChangesInPasteboard() { // swiftlint:disable:this cyclomatic_complexity
+  func checkForChangesInPasteboard() {
     guard pasteboard.changeCount != changeCount else {
       return
     }
 
     changeCount = pasteboard.changeCount
 
-    if pasteboard.pasteboardItems?.contains(where: { $0.types.contains(.fromMaccy) }) != true {
-      // External copy occurred. Stop the current paste stack.
-      // Maybe queue it into the paste stack? Configurable behaviour?
-      AppState.shared.history.interruptPasteStack()
+    if shouldSkipCurrentCopy() {
+      return
     }
 
-    if Defaults[.ignoreEvents] {
-      if Defaults[.ignoreOnlyNextEvent] {
-        Defaults[.ignoreEvents] = false
-        Defaults[.ignoreOnlyNextEvent] = false
-      }
-
+    if consumeIgnoredEvent() {
       return
     }
 
@@ -223,6 +218,30 @@ class Clipboard {
     historyItem.title = historyItem.generateTitle()
 
     onNewCopyHooks.forEach({ $0(historyItem) })
+  }
+
+  private func shouldSkipCurrentCopy() -> Bool {
+    let copiedFromMaccy = pasteboard.pasteboardItems?.contains(where: {
+      $0.types.contains(.fromMaccy)
+    }) == true
+    if !copiedFromMaccy {
+      // External copy occurred. Stop the current paste stack.
+      // Maybe queue it into the paste stack? Configurable behaviour?
+      AppState.shared.history.interruptPasteStack()
+    }
+
+    return copiedFromMaccy &&
+      pasteboard.string(forType: .source) == NSPasteboard.PasteboardType.fromMaccy.rawValue
+  }
+
+  private func consumeIgnoredEvent() -> Bool {
+    guard Defaults[.ignoreEvents] else { return false }
+
+    if Defaults[.ignoreOnlyNextEvent] {
+      Defaults[.ignoreEvents] = false
+      Defaults[.ignoreOnlyNextEvent] = false
+    }
+    return true
   }
 
   private func shouldIgnore(_ types: Set<NSPasteboard.PasteboardType>) -> Bool {
