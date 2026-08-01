@@ -537,6 +537,10 @@ private final class InMemoryHistoryStore: LegacyHistoryStore {
     items
   }
 
+  func assignedPins() throws -> Set<String> {
+    Set(items.compactMap(\.pin))
+  }
+
   func loadDuplicateCandidates(for item: HistoryItem) throws -> [HistoryItem] {
     items.filter { $0 !== item }
   }

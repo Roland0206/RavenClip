@@ -1046,6 +1046,12 @@ final class ArchiveDatabase {
     }
   }
 
+  func assignedPins() throws -> Set<String> {
+    try pool.read { db in
+      Set(try String.fetchAll(db, sql: Self.assignedPinsSQL))
+    }
+  }
+
   func item(id: Int64) throws -> ArchiveItemSnapshot? {
     try pool.read { db in
       try Self.fetchArchiveItems(
@@ -2937,6 +2943,14 @@ private extension ArchiveDatabase {
     WHERE clipboard_items.deleted_at IS NULL
       AND pins.item_id IS NOT NULL
     ORDER BY pins.position, clipboard_items.id DESC
+    """
+
+  static let assignedPinsSQL = """
+    SELECT DISTINCT pins.key
+    FROM pins
+    JOIN clipboard_items ON clipboard_items.id = pins.item_id
+    WHERE clipboard_items.deleted_at IS NULL
+      AND pins.key IS NOT NULL
     """
 
   static let recentItemsIndexSQL = """

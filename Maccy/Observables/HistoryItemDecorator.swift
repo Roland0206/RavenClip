@@ -305,12 +305,7 @@ class HistoryItemDecorator: Identifiable, Hashable, HasVisibility {
 
   @MainActor
   func togglePin() {
-    if item.pin != nil {
-      item.pin = nil
-    } else {
-      let pin = HistoryItem.randomAvailablePin
-      item.pin = pin
-    }
+    item.pin = item.pin == nil ? History.shared.availablePins.randomElement() ?? "" : nil
   }
 
   private func synchronizeItemPin() {

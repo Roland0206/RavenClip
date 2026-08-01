@@ -34,18 +34,9 @@ class HistoryItem {
     return keys
   }
 
-  @MainActor
-  static var availablePins: [String] {
-    let descriptor = FetchDescriptor<HistoryItem>(
-      predicate: #Predicate { $0.pin != nil }
-    )
-    let pins = try? Storage.shared.context.fetch(descriptor).compactMap({ $0.pin })
-    let assignedPins = Set(pins ?? [])
-    return Array(supportedPins.subtracting(assignedPins))
+  static func availablePins(excluding assignedPins: Set<String>) -> [String] {
+    supportedPins.subtracting(assignedPins).sorted()
   }
-
-  @MainActor
-  static var randomAvailablePin: String { availablePins.randomElement() ?? "" }
 
   private static let transientTypes: [String] = [
     NSPasteboard.PasteboardType.modified.rawValue,

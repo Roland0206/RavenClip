@@ -13,6 +13,7 @@ protocol ArchiveBrowsingStore {
   func loadMoreRecentRows(after cursor: PopupHistoryPageCursor, limit: Int) throws -> PopupHistoryRecentPage
   func search(_ request: ArchiveSearchRequest) async throws -> PopupHistorySearchPage
   func materialize(_ row: PopupHistoryRow) throws -> HistoryItem
+  func assignedPins() throws -> Set<String>
   func delete(_ row: PopupHistoryRow) throws
   func setPin(_ row: PopupHistoryRow, pin: String?) throws
 }
@@ -213,7 +214,7 @@ final class ArchiveModeViewModel {
     guard let row = selectedRow, let store else { return }
 
     do {
-      try store.setPin(row, pin: nextPin(for: row))
+      try store.setPin(row, pin: nextPin(for: row, store: store))
       await loadFirstPage()
     } catch {
       state = .failed(error.localizedDescription)
@@ -306,9 +307,8 @@ final class ArchiveModeViewModel {
     state = rows.isEmpty ? .empty : .loaded
   }
 
-  private func nextPin(for row: PopupHistoryRow) -> String? {
+  private func nextPin(for row: PopupHistoryRow, store: any ArchiveBrowsingStore) throws -> String? {
     guard row.pin == nil else { return nil }
-    let assignedPins = Set(rows.filter { $0.id != row.id }.compactMap(\.pin))
-    return HistoryItem.supportedPins.subtracting(assignedPins).sorted().first ?? ""
+    return HistoryItem.availablePins(excluding: try store.assignedPins()).first ?? ""
   }
 }

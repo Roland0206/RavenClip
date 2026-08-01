@@ -1067,6 +1067,31 @@ final class ArchiveDatabaseTests: XCTestCase {
   }
 
   @MainActor
+  func testArchivePopupHistoryStoreReturnsUniqueAssignedPins() throws {
+    let database = try ArchiveDatabase.open(at: tempDirectory.appending(path: "Archive.sqlite"))
+    _ = try database.importLegacyHistoryItems([
+      historyItem(title: "First", text: "first", lastCopiedAt: 400, pin: "b"),
+      historyItem(title: "Duplicate", text: "duplicate", lastCopiedAt: 300, pin: "b"),
+      historyItem(title: "Second", text: "second", lastCopiedAt: 200, pin: "c"),
+      historyItem(title: "Unpinned", text: "unpinned", lastCopiedAt: 100),
+    ])
+    let store = ArchivePopupHistoryStore(database: database)
+
+    XCTAssertEqual(try store.assignedPins(), ["b", "c"])
+  }
+
+  @MainActor
+  func testArchivePopupHistoryStoreReturnsEmptyAssignedPins() throws {
+    let database = try ArchiveDatabase.open(at: tempDirectory.appending(path: "Archive.sqlite"))
+    _ = try database.importLegacyHistoryItems([
+      historyItem(title: "Unpinned", text: "unpinned", lastCopiedAt: 100),
+    ])
+    let store = ArchivePopupHistoryStore(database: database)
+
+    XCTAssertEqual(try store.assignedPins(), [])
+  }
+
+  @MainActor
   func testArchivePopupHistoryStoreLoadsMoreRecentRowsAfterInitialCursor() throws {
     let database = try ArchiveDatabase.open(at: tempDirectory.appending(path: "Archive.sqlite"))
     try database.importLegacyHistoryItems([
@@ -1526,6 +1551,10 @@ private final class RecordingLegacyHistoryStore: LegacyHistoryStore {
   func loadAll() throws -> [HistoryItem] {
     loadAllCallCount += 1
     return items
+  }
+
+  func assignedPins() throws -> Set<String> {
+    Set(items.compactMap(\.pin))
   }
 
   func loadDuplicateCandidates(for item: HistoryItem) throws -> [HistoryItem] {

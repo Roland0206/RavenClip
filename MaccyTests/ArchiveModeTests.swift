@@ -104,8 +104,9 @@ final class ArchiveModeTests: XCTestCase {
     XCTAssertEqual(viewModel.rows.map(\.title), ["keep me"])
   }
 
-  func testPinToggleDelegatesToStore() async {
-    let store = FakeArchiveBrowsingStore(initialRows: [row("unpinned"), row("pinned", pin: "b")])
+  func testPinToggleExcludesAssignedPinOutsideLoadedRows() async {
+    let store = FakeArchiveBrowsingStore(initialRows: [row("unpinned")])
+    store.assignedPinSet = ["b"]
     let viewModel = ArchiveModeViewModel(store: store, pageSize: 10)
 
     await viewModel.loadFirstPage()
@@ -145,6 +146,7 @@ private final class FakeArchiveBrowsingStore: ArchiveBrowsingStore {
   var initialPageLimits: [Int] = []
   var materializedRowIDs: [String] = []
   var deletedRowIDs: [String] = []
+  var assignedPinSet = Set<String>()
   var setPinCalls: [(rowID: String, pin: String?)] = []
   var itemsByTitle: [String: HistoryItem] = [:]
 
@@ -196,6 +198,10 @@ private final class FakeArchiveBrowsingStore: ArchiveBrowsingStore {
     return row.materializeLegacyItem()!
   }
 
+  func assignedPins() throws -> Set<String> {
+    assignedPinSet
+  }
+
   func delete(_ row: PopupHistoryRow) throws {
     deletedRowIDs.append(row.id)
   }
@@ -238,6 +244,8 @@ private final class DelayedSearchArchiveBrowsingStore: ArchiveBrowsingStore {
   func materialize(_ row: PopupHistoryRow) throws -> HistoryItem {
     row.materializeLegacyItem()!
   }
+
+  func assignedPins() throws -> Set<String> { [] }
 
   func delete(_ row: PopupHistoryRow) throws {}
 

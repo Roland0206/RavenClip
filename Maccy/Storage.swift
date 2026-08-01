@@ -146,6 +146,7 @@ protocol PopupHistoryStore {
   func loadInitialRows(recentLimit: Int) throws -> PopupHistoryPage
   func loadMoreRecentRows(after cursor: PopupHistoryPageCursor, limit: Int) throws -> PopupHistoryRecentPage
   func materialize(_ row: PopupHistoryRow) throws -> HistoryItem
+  func assignedPins() throws -> Set<String>
   func delete(_ row: PopupHistoryRow) throws
   func deleteUnpinned() throws
   func deleteAll() throws
@@ -165,6 +166,7 @@ protocol PopupHistoryWriteStore {
 @MainActor
 protocol LegacyHistoryStore {
   func loadAll() throws -> [HistoryItem]
+  func assignedPins() throws -> Set<String>
   // Returns stored items that may duplicate item. Excludes item itself even if already inserted.
   func loadDuplicateCandidates(for item: HistoryItem) throws -> [HistoryItem]
   func insert(_ item: HistoryItem) throws
@@ -204,6 +206,11 @@ struct SwiftDataPopupHistoryStore: PopupHistoryStore {
     }
 
     return item
+  }
+
+  @MainActor
+  func assignedPins() throws -> Set<String> {
+    try historyStore.assignedPins()
   }
 
   @MainActor
@@ -318,6 +325,11 @@ struct ArchivePopupHistoryStore: PopupHistoryStore, ArchiveSearchHistoryStore, P
   }
 
   @MainActor
+  func assignedPins() throws -> Set<String> {
+    try database.assignedPins()
+  }
+
+  @MainActor
   func delete(_ row: PopupHistoryRow) throws {
     guard case let .archive(id) = row.source else {
       throw PopupHistoryStoreError.unsupportedRow(row.id)
@@ -352,6 +364,14 @@ struct SwiftDataHistoryStore: LegacyHistoryStore {
   @MainActor
   func loadAll() throws -> [HistoryItem] {
     try Storage.shared.context.fetch(FetchDescriptor<HistoryItem>())
+  }
+
+  @MainActor
+  func assignedPins() throws -> Set<String> {
+    let descriptor = FetchDescriptor<HistoryItem>(
+      predicate: #Predicate { $0.pin != nil }
+    )
+    return Set(try Storage.shared.context.fetch(descriptor).compactMap(\.pin))
   }
 
   @MainActor

@@ -30,6 +30,12 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
   var unpinnedItems: [HistoryItemDecorator] { items.filter(\.isUnpinned) }
   var hasMoreRecentRows: Bool { searchQuery.isEmpty && nextRecentRowsCursor != nil }
 
+  @MainActor
+  var availablePins: [String] {
+    let assignedPins = (try? popupHistoryStore.assignedPins()) ?? Set(all.compactMap(\.item.pin))
+    return HistoryItem.availablePins(excluding: assignedPins)
+  }
+
   var searchQuery: String = "" {
     didSet {
       let query = searchQuery
@@ -601,7 +607,7 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
   func togglePin(_ item: HistoryItemDecorator?) {
     guard let item else { return }
 
-    let pin = item.item.pin == nil ? nextAvailablePin(excluding: item) : nil
+    let pin = item.item.pin == nil ? nextAvailablePin() : nil
     item.item.pin = pin
     if let row = popupRow(for: item) {
       try? popupHistoryStore.setPin(row, pin: pin)
@@ -628,9 +634,9 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
     popupRowsByMaterializedItemID[ObjectIdentifier(item.item)]
   }
 
-  private func nextAvailablePin(excluding item: HistoryItemDecorator) -> String {
-    let assignedPins = Set(all.filter { $0 != item }.compactMap(\.item.pin))
-    return HistoryItem.supportedPins.subtracting(assignedPins).sorted().first ?? ""
+  @MainActor
+  private func nextAvailablePin() -> String {
+    availablePins.first ?? ""
   }
 
   @MainActor

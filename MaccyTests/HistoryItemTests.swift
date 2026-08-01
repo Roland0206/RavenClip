@@ -220,6 +220,21 @@ class SwiftDataHistoryStoreTests: XCTestCase {
     XCTAssertEqual(try store.countContents(), contentCount + 1)
   }
 
+  func testAssignedPinsReturnsUniquePinsAndIgnoresUnpinnedItems() throws {
+    let first = historyItem("first")
+    first.pin = "b"
+    let duplicate = historyItem("duplicate")
+    duplicate.pin = "b"
+    let second = historyItem("second")
+    second.pin = "c"
+    try store.insert(first)
+    try store.insert(duplicate)
+    try store.insert(second)
+    try store.insert(historyItem("unpinned"))
+
+    XCTAssertEqual(try store.assignedPins(), ["b", "c"])
+  }
+
   func testLoadDuplicateCandidatesReturnsExistingItemsAndExcludesRequestedItem() throws {
     let first = historyItem("foo")
     let second = historyItem("bar")
@@ -326,6 +341,20 @@ class SwiftDataPopupHistoryStoreTests: XCTestCase {
     XCTAssertTrue(try store.materialize(row) === pinned)
   }
 
+  func testAssignedPinsMatchesLegacyStore() throws {
+    let first = historyItem("first")
+    first.pin = "b"
+    let duplicate = historyItem("duplicate")
+    duplicate.pin = "b"
+    let second = historyItem("second")
+    second.pin = "c"
+    try legacyStore.insert(first)
+    try legacyStore.insert(duplicate)
+    try legacyStore.insert(second)
+
+    XCTAssertEqual(try store.assignedPins(), ["b", "c"])
+  }
+
   private func historyItem(_ value: String) -> HistoryItem {
     let item = HistoryItem()
     item.contents = [
@@ -381,6 +410,34 @@ class PopupHistoryStoreSeamTests: XCTestCase {
     XCTAssertEqual(popupStore.materializedRowIDs, rows.map(\.id))
     XCTAssertFalse(legacyStore.didLoadAll)
     XCTAssertEqual(history.items.map(\.item.title), ["newer", "older"])
+  }
+
+  func testAvailablePinsReturnsAllSupportedPinsWhenStoreIsEmpty() {
+    let history = History(historyStore: legacyStore, popupHistoryStore: popupStore)
+
+    XCTAssertEqual(history.availablePins, HistoryItem.supportedPins.sorted())
+    XCTAssertEqual(popupStore.assignedPinsCallCount, 1)
+  }
+
+  func testAvailablePinsRemainStoreBackedWhenVisibleItemsAreFiltered() async throws {
+    let visible = historyItem("visible", lastCopiedAt: 1)
+    visible.pin = "b"
+    popupStore.page = PopupHistoryPage(
+      pinnedRows: [PopupHistoryRow(legacyItem: visible)],
+      recentRows: []
+    )
+    popupStore.assignedPinSet = ["b", "c"]
+    let history = History(historyStore: legacyStore, popupHistoryStore: popupStore)
+    try await history.load()
+
+    XCTAssertFalse(history.availablePins.contains("b"))
+    XCTAssertFalse(history.availablePins.contains("c"))
+
+    history.items = []
+
+    XCTAssertFalse(history.availablePins.contains("b"))
+    XCTAssertFalse(history.availablePins.contains("c"))
+    XCTAssertEqual(popupStore.assignedPinsCallCount, 4)
   }
 
   func testHistoryAppendsNextRecentPageOnDemand() async throws {
@@ -514,6 +571,7 @@ class PopupHistoryStoreSeamTests: XCTestCase {
     let item = historyItem("pin me", lastCopiedAt: 1)
     let row = PopupHistoryRow(legacyItem: item)
     popupStore.page = PopupHistoryPage(pinnedRows: [], recentRows: [row])
+    popupStore.assignedPinSet = ["b"]
     let history = History(historyStore: legacyStore, popupHistoryStore: popupStore)
 
     try await history.load()
@@ -523,6 +581,7 @@ class PopupHistoryStoreSeamTests: XCTestCase {
     XCTAssertEqual(popupStore.pinnedRows.map(\.id), [row.id])
     XCTAssertEqual(popupStore.pinnedRows.first?.pin, decorator.item.pin)
     XCTAssertNotNil(decorator.item.pin)
+    XCTAssertNotEqual(decorator.item.pin, "b")
   }
 
   func testHistoryClearUsesPopupStoreUnpinnedMutationAndPreservesPinnedRows() async throws {
@@ -591,6 +650,8 @@ private final class RecordingPopupHistoryStore: PopupHistoryStore, ArchiveSearch
   var deletedRowIDs: [String] = []
   var deleteUnpinnedCallCount = 0
   var deleteAllCallCount = 0
+  var assignedPinSet = Set<String>()
+  var assignedPinsCallCount = 0
   var pinnedRows: [(id: String, pin: String?)] = []
   var searchRequests: [ArchiveSearchRequest] = []
   var searchPages: [String: PopupHistorySearchPage] = [:]
@@ -629,6 +690,11 @@ private final class RecordingPopupHistoryStore: PopupHistoryStore, ArchiveSearch
     return searchPages[request.query] ?? PopupHistorySearchPage(rows: [], nextOffset: nil)
   }
 
+  func assignedPins() throws -> Set<String> {
+    assignedPinsCallCount += 1
+    return assignedPinSet
+  }
+
   func delete(_ row: PopupHistoryRow) throws {
     deletedRowIDs.append(row.id)
   }
@@ -656,6 +722,8 @@ private final class RecordingLegacyHistoryStore: LegacyHistoryStore {
     didLoadAll = true
     return []
   }
+
+  func assignedPins() throws -> Set<String> { [] }
 
   func loadDuplicateCandidates(for _: HistoryItem) throws -> [HistoryItem] { [] }
   func insert(_: HistoryItem) throws {}
@@ -806,6 +874,10 @@ private final class DuplicateCandidateHistoryStore: LegacyHistoryStore {
 
   func loadAll() throws -> [HistoryItem] {
     items
+  }
+
+  func assignedPins() throws -> Set<String> {
+    Set(items.compactMap(\.pin))
   }
 
   func loadDuplicateCandidates(for _: HistoryItem) throws -> [HistoryItem] {
