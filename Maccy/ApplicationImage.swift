@@ -2,6 +2,14 @@ import Defaults
 import SwiftUI
 
 class ApplicationImage {
+  typealias ApplicationURLProvider = (String) -> URL?
+  typealias IconProvider = (URL) -> NSImage
+  typealias WatcherFactory = (
+    URL,
+    DispatchSource.FileSystemEvent,
+    @escaping (DispatchSource.FileSystemEvent) -> Void
+  ) -> (() -> Void)?
+
   fileprivate static let fallbackImage = NSImage(
     systemSymbolName: "questionmark.app.dashed",
     accessibilityDescription: nil
@@ -9,13 +17,34 @@ class ApplicationImage {
   private static let retryInterval: TimeInterval = 60 * 60
 
   let bundleIdentifier: String?
+  private let applicationURLProvider: ApplicationURLProvider
+  private let iconProvider: IconProvider
+  private let watcherFactory: WatcherFactory
   private var image: NSImage?
   private var lastChecked: Date?
-  private var eventSource: (any DispatchSourceFileSystemObject)?
+  private var cancelWatcher: (() -> Void)?
+  private var watcherIdentifier = 0
 
-  init(bundleIdentifier: String?, image: NSImage? = nil) {
+  init(
+    bundleIdentifier: String?,
+    image: NSImage? = nil,
+    applicationURLProvider: @escaping ApplicationURLProvider = {
+      NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0)
+    },
+    iconProvider: @escaping IconProvider = {
+      NSWorkspace.shared.icon(forFile: $0.path)
+    },
+    watcherFactory: @escaping WatcherFactory = ApplicationImage.makeWatcher
+  ) {
     self.bundleIdentifier = bundleIdentifier
     self.image = image
+    self.applicationURLProvider = applicationURLProvider
+    self.iconProvider = iconProvider
+    self.watcherFactory = watcherFactory
+  }
+
+  deinit {
+    stopWatching()
   }
 
   var nsImage: NSImage {
@@ -35,48 +64,77 @@ class ApplicationImage {
     }
     lastChecked = .now
 
-    if let appURL = NSWorkspace.shared.urlForApplication(
-      withBundleIdentifier: bundleIdentifier
-    ) {
-      let img = NSWorkspace.shared.icon(forFile: appURL.path)
+    if let appURL = applicationURLProvider(bundleIdentifier) {
+      let img = iconProvider(appURL)
       image = img
-
-      let descriptor = open(appURL.path, O_EVTONLY)
-      if descriptor == -1 {
-        let errorCode = errno
-        print("Error code: \(errorCode)")
-        print("Error message: \(String(cString: strerror(errorCode)))")
-      } else if descriptor > 0 {
-        let source = DispatchSource.makeFileSystemObjectSource(
-          fileDescriptor: descriptor,
-          eventMask: [.write, .delete],
-          queue: DispatchQueue.global()
-        )
-        eventSource = source
-        source.setEventHandler {
-          DispatchQueue.main.async {
-            let event = source.data
-            if event.contains(.delete) {
-              // File was deleted.
-              print("Deleted", appURL.path)
-              source.cancel()
-              self.image = nil
-            } else if event.contains(.write) {
-              // File was modified. Fetch new icon
-              print("Modified", appURL.path)
-              self.image = NSWorkspace.shared.icon(forFile: appURL.path)
-            }
-          }
-        }
-        source.setCancelHandler {
-          close(descriptor)
-        }
-        source.resume()
-      }
-
+      startWatching(appURL)
       return img
     }
 
     return Self.fallbackImage
+  }
+
+  private func startWatching(_ appURL: URL) {
+    stopWatching()
+    let identifier = watcherIdentifier
+    cancelWatcher = watcherFactory(
+      appURL,
+      [.write, .delete, .rename, .revoke]
+    ) { [weak self] event in
+      self?.handle(event, for: appURL, watcherIdentifier: identifier)
+    }
+  }
+
+  private func stopWatching() {
+    watcherIdentifier += 1
+    let cancellation = cancelWatcher
+    cancelWatcher = nil
+    cancellation?()
+  }
+
+  private func handle(
+    _ event: DispatchSource.FileSystemEvent,
+    for appURL: URL,
+    watcherIdentifier: Int
+  ) {
+    guard watcherIdentifier == self.watcherIdentifier else { return }
+
+    if event.contains(.delete) || event.contains(.rename) || event.contains(.revoke) {
+      print("Invalidated", appURL.path)
+      stopWatching()
+      image = nil
+      lastChecked = nil
+    } else if event.contains(.write) {
+      print("Modified", appURL.path)
+      image = iconProvider(appURL)
+    }
+  }
+
+  static func makeWatcher(
+    appURL: URL,
+    eventMask: DispatchSource.FileSystemEvent,
+    eventHandler: @escaping (DispatchSource.FileSystemEvent) -> Void
+  ) -> (() -> Void)? {
+    let descriptor = open(appURL.path, O_EVTONLY)
+    guard descriptor >= 0 else {
+      let errorCode = errno
+      print("Error code: \(errorCode)")
+      print("Error message: \(String(cString: strerror(errorCode)))")
+      return nil
+    }
+
+    let source = DispatchSource.makeFileSystemObjectSource(
+      fileDescriptor: descriptor,
+      eventMask: eventMask,
+      queue: .main
+    )
+    source.setEventHandler {
+      eventHandler(source.data)
+    }
+    source.setCancelHandler {
+      close(descriptor)
+    }
+    source.resume()
+    return { source.cancel() }
   }
 }

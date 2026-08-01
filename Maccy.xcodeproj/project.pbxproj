@@ -75,6 +75,7 @@
 		DA1969212C3F6C6800258481 /* HistoryItemAction.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA1969202C3F6C6800258481 /* HistoryItemAction.swift */; };
 		DA1EDE432045B35300479723 /* HistoryDecoratorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA1EDE422045B35300479723 /* HistoryDecoratorTests.swift */; };
 		2F4600022F46000000000001 /* ImageDimensionsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F4600012F46000000000001 /* ImageDimensionsTests.swift */; };
+		2F5000022F50000000000001 /* ApplicationImageTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F5000012F50000000000001 /* ApplicationImageTests.swift */; };
 		DA20FA722B082DD600056DD5 /* Notifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA20FA712B082DD600056DD5 /* Notifier.swift */; };
 		DA20FA742B082E0100056DD5 /* Knock.caf in Resources */ = {isa = PBXBuildFile; fileRef = DA20FA732B082E0100056DD5 /* Knock.caf */; };
 		DA20FA762B082E0800056DD5 /* Write.caf in Resources */ = {isa = PBXBuildFile; fileRef = DA20FA752B082E0800056DD5 /* Write.caf */; };
@@ -282,6 +283,7 @@
 		DA1969202C3F6C6800258481 /* HistoryItemAction.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryItemAction.swift; sourceTree = "<group>"; };
 		DA1EDE422045B35300479723 /* HistoryDecoratorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryDecoratorTests.swift; sourceTree = "<group>"; };
 		2F4600012F46000000000001 /* ImageDimensionsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageDimensionsTests.swift; sourceTree = "<group>"; };
+		2F5000012F50000000000001 /* ApplicationImageTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ApplicationImageTests.swift; sourceTree = "<group>"; };
 		DA20FA712B082DD600056DD5 /* Notifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Notifier.swift; sourceTree = "<group>"; };
 		DA20FA732B082E0100056DD5 /* Knock.caf */ = {isa = PBXFileReference; lastKnownFileType = file; path = Knock.caf; sourceTree = "<group>"; };
 		DA20FA752B082E0800056DD5 /* Write.caf */ = {isa = PBXFileReference; lastKnownFileType = file; path = Write.caf; sourceTree = "<group>"; };
@@ -737,6 +739,7 @@
 			children = (
 				DA48AE852A5F0077006D4894 /* Fixtures */,
 				2F6A00092F30000000000009 /* AppDelegateTests.swift */,
+				2F5000012F50000000000001 /* ApplicationImageTests.swift */,
 				2F6A00032F30000000000005 /* ArchiveDatabaseTests.swift */,
 				2F6A00142F30001100000001 /* ArchiveModeTests.swift */,
 				2F4200012F42000000000001 /* AsyncViewTests.swift */,
@@ -1086,6 +1089,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				2F6A00082F30000000000008 /* AppDelegateTests.swift in Sources */,
+				2F5000022F50000000000001 /* ApplicationImageTests.swift in Sources */,
 				2F6A00042F30000000000005 /* ArchiveDatabaseTests.swift in Sources */,
 				2F6A00152F30001100000001 /* ArchiveModeTests.swift in Sources */,
 				2F4200022F42000000000001 /* AsyncViewTests.swift in Sources */,
