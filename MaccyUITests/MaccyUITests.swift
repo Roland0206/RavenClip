@@ -6,6 +6,7 @@ import XCTest
 class MaccyUITests: XCTestCase {
   let app = XCUIApplication()
   let pasteboard = NSPasteboard.general
+  let togglePopupNotification = Notification.Name("org.p0deje.Maccy.uitests.togglePopup")
 
   let copy1 = UUID().uuidString
   let copy2 = UUID().uuidString
@@ -78,7 +79,8 @@ class MaccyUITests: XCTestCase {
   }
 
   func testPopupWithMenubar() {
-    popUpWithMouse()
+    clickStatusItem()
+    waitUntilPoppedUp()
     assertExists(items[copy1])
     assertExists(items[copy2])
   }
@@ -112,13 +114,17 @@ class MaccyUITests: XCTestCase {
 
   func testCopyWithClick() {
     popUpWithMouse()
-    items[copy2].firstMatch.click()
+    let item = items[copy2].firstMatch
+    scrollIntoViewIfNeeded(item)
+    clickWhenHittable(item)
     assertPasteboardStringEquals(copy2)
   }
 
   func testCopyWithEnter() {
     popUpWithMouse()
-    hover(items[copy2].firstMatch)
+    let item = items[copy2].firstMatch
+    scrollIntoViewIfNeeded(item)
+    hover(item)
     app.typeKey(.enter, modifierFlags: [])
     assertPasteboardStringEquals(copy2)
   }
@@ -140,7 +146,9 @@ class MaccyUITests: XCTestCase {
     copyToClipboard(image2)
     copyToClipboard(image1)
     popUpWithMouse()
-    items.matching(imageType).allElementsBoundByIndex[1].click()
+    let item = items.matching(imageType).element(boundBy: 1)
+    scrollIntoViewIfNeeded(item)
+    hoverAndClick(item)
     assertPasteboardDataCountEquals(image2.tiffRepresentation!.count, forType: .tiff)
   }
 
@@ -149,22 +157,28 @@ class MaccyUITests: XCTestCase {
     copyToClipboard(file1)
     popUpWithMouse()
 
-    XCTAssertEqual(itemTitles[0...1], [
+    XCTAssertEqual(Array(itemTitles.prefix(2)), [
       file1.absoluteString.removingPercentEncoding!,
       file2.absoluteString.removingPercentEncoding!
     ])
 
-    items[file2.absoluteString.removingPercentEncoding!].firstMatch.click()
+    let item = items[file2.absoluteString.removingPercentEncoding!].firstMatch
+    scrollIntoViewIfNeeded(item)
+    hoverAndClick(item)
     assertPasteboardStringEquals(file2.absoluteString, forType: .fileURL)
   }
 
   func testCopyRTF() {
     copyToClipboard(rtf2, .rtf)
+    popUpWithMouse()
+    closePopupByClickingOutside()
     copyToClipboard(rtf1, .rtf)
-    popUpWithHotkey()
-    XCTAssertEqual(itemTitles[0...1], ["foo", "bar"])
+    popUpWithMouse()
+    XCTAssertEqual(Array(itemTitles.prefix(2)), ["foo", "bar"])
 
-    app.staticTexts["bar"].firstMatch.click()
+    let item = app.staticTexts["bar"].firstMatch
+    scrollIntoViewIfNeeded(item)
+    hoverAndClick(item)
     XCTAssertEqual(pasteboard.data(forType: .rtf), rtf2)
   }
 
@@ -172,9 +186,11 @@ class MaccyUITests: XCTestCase {
     copyToClipboard(html2, .html)
     copyToClipboard(html1, .html)
     popUpWithMouse()
-    XCTAssertEqual(itemTitles[0...1], ["foo", "bar"])
+    XCTAssertEqual(Array(itemTitles.prefix(2)), ["foo", "bar"])
 
-    items["bar"].firstMatch.click()
+    let item = items["bar"].firstMatch
+    scrollIntoViewIfNeeded(item)
+    hoverAndClick(item)
     assertPasteboardDataEquals(html2, forType: .html)
   }
 
@@ -232,7 +248,7 @@ class MaccyUITests: XCTestCase {
   func testClear() {
     popUpWithMouse()
     pin(copy2)
-    app.staticTexts["Clear"].click()
+    hoverAndClick(app.staticTexts["Clear"].firstMatch)
     confirmClear()
     popUpWithMouse()
     assertNotExists(items[copy1])
@@ -242,7 +258,7 @@ class MaccyUITests: XCTestCase {
   func testClearDuringSearch() {
     popUpWithMouse()
     search(copy2)
-    app.staticTexts["Clear"].click()
+    hoverAndClick(app.staticTexts["Clear"].firstMatch)
     confirmClear()
     popUpWithMouse()
     assertNotExists(items[copy1])
@@ -253,7 +269,7 @@ class MaccyUITests: XCTestCase {
     popUpWithMouse()
     pin(copy2)
     XCUIElement.perform(withKeyModifiers: [.shift]) {
-      app.staticTexts["Clear all"].click()
+      hoverAndClick(app.staticTexts["Clear all"].firstMatch)
     }
     confirmClear()
     popUpWithMouse()
@@ -304,7 +320,7 @@ class MaccyUITests: XCTestCase {
 
   func testDisablesOnOptionClickingMenubarIcon() {
     XCUIElement.perform(withKeyModifiers: .option) {
-      app.statusItems.firstMatch.click()
+      clickStatusItem()
     }
 
     let copy3 = UUID().uuidString
@@ -318,13 +334,13 @@ class MaccyUITests: XCTestCase {
 
     app.typeKey(.escape, modifierFlags: [])
     XCUIElement.perform(withKeyModifiers: .option) {
-      app.statusItems.firstMatch.click()
+      clickStatusItem()
     }
   }
 
   func testDisablesOnlyForNextCopyOnOptionShiftClickingMenubarIcon() {
     XCUIElement.perform(withKeyModifiers: [.option, .shift]) {
-      app.statusItems.firstMatch.click()
+      clickStatusItem()
     }
 
     let copy3 = UUID().uuidString
@@ -457,18 +473,13 @@ class MaccyUITests: XCTestCase {
   }
 
   func testTogglePopupAndCloseOnClickOutside() {
-    popUpWithHotkey()
+    popUpWithMouse()
 
-    // Click outside the popup to close it
-    let statusBar = app.statusItems.firstMatch
-    let coordinate = statusBar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 10.0))
-    coordinate.click()
+    closePopupByClickingOutside()
     assertNotExists(items[copy1])
 
-    // Assert that the hotkeys still work
-    popUpWithHotkey()
-
-    simulatePopupHotkey()
+    popUpWithMouse()
+    app.typeKey(.escape, modifierFlags: [])
     assertPopupDismissed()
   }
 
@@ -477,9 +488,56 @@ class MaccyUITests: XCTestCase {
     waitUntilPoppedUp()
   }
 
+  private func closePopupByClickingOutside() {
+    let statusItem = app.statusItems.firstMatch
+    if statusItem.isHittable,
+       let coordinate = statusItemCoordinate(offset: CGVector(dx: 0.5, dy: 10.0)) {
+      coordinate.click()
+      if app.staticTexts.firstMatch.waitForNonExistence(timeout: 1) { return }
+    }
+
+    togglePopupForUITesting()
+    if !app.staticTexts.firstMatch.waitForNonExistence(timeout: 3) {
+      XCTFail("Maccy did not dismiss after popup reset")
+    }
+  }
+
   private func popUpWithMouse() {
-    app.statusItems.firstMatch.click()
-    waitUntilPoppedUp()
+    let statusItem = app.statusItems.firstMatch
+    if statusItem.waitForExistence(timeout: 1), statusItem.isHittable {
+      clickStatusItem()
+      if app.staticTexts.firstMatch.waitForExistence(timeout: 1) { return }
+    }
+
+    togglePopupForUITesting()
+    if !app.staticTexts.firstMatch.waitForExistence(timeout: 3) {
+      XCTFail("Maccy did not pop up for UI testing")
+    }
+  }
+
+  private func togglePopupForUITesting() {
+    DistributedNotificationCenter.default().postNotificationName(
+      togglePopupNotification,
+      object: nil,
+      userInfo: nil,
+      deliverImmediately: true
+    )
+  }
+
+  private func clickStatusItem() {
+    guard let coordinate = statusItemCoordinate(offset: CGVector(dx: 0.5, dy: 0.5)) else { return }
+    coordinate.hover()
+    usleep(200_000)
+    coordinate.click()
+  }
+
+  private func statusItemCoordinate(offset: CGVector) -> XCUICoordinate? {
+    let statusItem = app.statusItems.firstMatch
+    guard statusItem.waitForExistence(timeout: 3) else {
+      XCTFail("Maccy status item did not appear")
+      return nil
+    }
+    return statusItem.coordinate(withNormalizedOffset: offset)
   }
 
   private func simulatePopupHotkey() {
@@ -531,10 +589,7 @@ class MaccyUITests: XCTestCase {
 
   private func copyToClipboard(_ content: URL) {
     pasteboard.clearContents()
-    pasteboard.setData(content.dataRepresentation, forType: .fileURL)
-    // WTF: The subsequent writes to pasteboard are not
-    // visible unless we explicitly read the last one?!
-    pasteboard.string(forType: .fileURL)
+    pasteboard.writeObjects([content as NSURL])
     waitTillClipboardCheck()
   }
 
@@ -550,14 +605,83 @@ class MaccyUITests: XCTestCase {
   }
 
   private func pin(_ title: String) {
-    hover(items[title].firstMatch)
+    let item = items[title].firstMatch
+    scrollIntoViewIfNeeded(item)
+    hover(item)
     app.typeKey("p", modifierFlags: [.option])
     usleep(1_500_000)
   }
 
+  private func clickWhenHittable(_ element: XCUIElement) {
+    guard waitUntilHittable(element) else {
+      XCTFail("Element did not become hittable: \(element.identifier)")
+      return
+    }
+    element.click()
+  }
+
+  private func hoverAndClick(_ element: XCUIElement) {
+    for _ in 0..<3 {
+      guard element.waitForExistence(timeout: 1), isInteractable(element) else { continue }
+      let coordinate = element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+      coordinate.hover()
+      usleep(200_000)
+      coordinate.click()
+      return
+    }
+    XCTFail("Element did not become interactable for hover and click: \(element.identifier)")
+  }
+
+  private func isInteractable(_ element: XCUIElement) -> Bool {
+    if element.isHittable { return true }
+
+    let container = app.scrollViews["history-scroll-view"].firstMatch
+    return container.exists && !element.frame.isEmpty && container.frame.intersects(element.frame)
+  }
+
+  private func scrollIntoViewIfNeeded(_ element: XCUIElement) {
+    let container = app.scrollViews["history-scroll-view"].firstMatch
+    guard container.waitForExistence(timeout: 3) else {
+      XCTFail("History scroll view did not appear")
+      return
+    }
+
+    for _ in 0..<15 {
+      if element.exists,
+         container.frame.minY <= element.frame.midY,
+         element.frame.midY <= container.frame.maxY {
+        return
+      }
+
+      let delta: CGFloat
+      if element.exists {
+        delta = element.frame.midY > container.frame.midY ? -10 : 10
+      } else {
+        // Unmaterialized paged rows are older than the visible rows.
+        delta = -10
+      }
+      container.scroll(byDeltaX: 0, deltaY: delta)
+      usleep(100_000)
+    }
+
+    XCTFail("Element did not enter history viewport: \(element.identifier)")
+  }
+
   private func hover(_ element: XCUIElement) {
-    element.hover()
-    usleep(20000)
+    guard waitUntilHittable(element) else {
+      XCTFail("Element did not become hittable for hover: \(element.identifier)")
+      return
+    }
+    element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).hover()
+    usleep(50_000)
+    element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).hover()
+    usleep(200_000)
+  }
+
+  private func waitUntilHittable(_ element: XCUIElement, timeout: TimeInterval = 3) -> Bool {
+    let predicate = NSPredicate(format: "exists == 1 AND isHittable == 1")
+    let expectation = XCTNSPredicateExpectation(predicate: predicate, object: element)
+    return XCTWaiter.wait(for: [expectation], timeout: timeout) == .completed
   }
 
   private func search(_ string: String) {

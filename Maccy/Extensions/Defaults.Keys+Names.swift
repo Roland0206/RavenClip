@@ -25,16 +25,29 @@ struct StorageType {
 }
 
 extension Defaults.Keys {
+  #if DEBUG
+  static let testingSuiteName = "\(Bundle.main.bundleIdentifier ?? "org.p0deje.Maccy").uitests"
+  private static let preferencesSuite = CommandLine.arguments.contains("enable-testing")
+    ? (UserDefaults(suiteName: testingSuiteName) ?? .standard)
+    : .standard
+  #else
+  private static let preferencesSuite = UserDefaults.standard
+  #endif
+
   static let clearOnQuit = Key<Bool>("clearOnQuit", default: false)
   static let clearSystemClipboard = Key<Bool>("clearSystemClipboard", default: false)
-  static let clipboardCheckInterval = Key<Double>("clipboardCheckInterval", default: 0.5)
+  static let clipboardCheckInterval = Key<Double>(
+    "clipboardCheckInterval", default: 0.5, suite: preferencesSuite
+  )
   static let enabledPasteboardTypes = Key<Set<NSPasteboard.PasteboardType>>(
-    "enabledPasteboardTypes", default: Set(StorageType.all.types)
+    "enabledPasteboardTypes", default: Set(StorageType.all.types), suite: preferencesSuite
   )
   static let highlightMatch = Key<HighlightMatch>("highlightMatch", default: .bold)
-  static let ignoreAllAppsExceptListed = Key<Bool>("ignoreAllAppsExceptListed", default: false)
-  static let ignoreEvents = Key<Bool>("ignoreEvents", default: false)
-  static let ignoreOnlyNextEvent = Key<Bool>("ignoreOnlyNextEvent", default: false)
+  static let ignoreAllAppsExceptListed = Key<Bool>(
+    "ignoreAllAppsExceptListed", default: false, suite: preferencesSuite
+  )
+  static let ignoreEvents = Key<Bool>("ignoreEvents", default: false, suite: preferencesSuite)
+  static let ignoreOnlyNextEvent = Key<Bool>("ignoreOnlyNextEvent", default: false, suite: preferencesSuite)
   static let ignoreRegexp = Key<[String]>("ignoreRegexp", default: [])
   static let ignoredApps = Key<[String]>("ignoredApps", default: defaultIgnoredApps)
   static let ignoredPasteboardTypes = Key<Set<String>>(
@@ -84,31 +97,41 @@ extension Defaults.Keys {
   static let menuIcon = Key<MenuIcon>("menuIcon", default: .maccy)
   static let migrations = Key<[String: Bool]>("migrations", default: [:])
   static let numberOfUsages = Key<Int>("numberOfUsages", default: 0)
-  static let pasteByDefault = Key<Bool>("pasteByDefault", default: false)
-  static let pinTo = Key<PinsPosition>("pinTo", default: .top)
-  static let popupDisplayMode = Key<PopupDisplayMode>("popupDisplayMode", default: .dialog)
-  static let popupPosition = Key<PopupPosition>("popupPosition", default: .cursor)
-  static let popupRecentPageSize = Key<Int>("popupRecentPageSize", default: 200)
+  static let pasteByDefault = Key<Bool>("pasteByDefault", default: false, suite: preferencesSuite)
+  static let pinTo = Key<PinsPosition>("pinTo", default: .top, suite: preferencesSuite)
+  static let popupDisplayMode = Key<PopupDisplayMode>(
+    "popupDisplayMode", default: .dialog, suite: preferencesSuite
+  )
+  static let popupPosition = Key<PopupPosition>("popupPosition", default: .cursor, suite: preferencesSuite)
+  static let popupRecentPageSize = Key<Int>("popupRecentPageSize", default: 200, suite: preferencesSuite)
   static let popupScreen = Key<Int>("popupScreen", default: 0)
   static let previewDelay = Key<Int>("previewDelay", default: 200)
   static let autoOpenPreview = Key<Bool>("autoOpenPreview", default: true)
-  static let removeFormattingByDefault = Key<Bool>("removeFormattingByDefault", default: false)
-  static let searchMode = Key<Search.Mode>("searchMode", default: .exact)
-  static let showFooter = Key<Bool>("showFooter", default: true)
-  static let showInStatusBar = Key<Bool>("showInStatusBar", default: true)
+  static let removeFormattingByDefault = Key<Bool>(
+    "removeFormattingByDefault", default: false, suite: preferencesSuite
+  )
+  static let searchMode = Key<Search.Mode>("searchMode", default: .exact, suite: preferencesSuite)
+  static let showFooter = Key<Bool>("showFooter", default: true, suite: preferencesSuite)
+  static let showInStatusBar = Key<Bool>("showInStatusBar", default: true, suite: preferencesSuite)
   static let showRecentCopyInMenuBar = Key<Bool>("showRecentCopyInMenuBar", default: false)
-  static let showSearch = Key<Bool>("showSearch", default: true)
-  static let sidebarPosition = Key<SidebarPosition>("sidebarPosition", default: .left)
-  static let sidebarSize = Key<SidebarSize>("sidebarSize", default: .fitContent)
+  static let showSearch = Key<Bool>("showSearch", default: true, suite: preferencesSuite)
+  static let sidebarPosition = Key<SidebarPosition>(
+    "sidebarPosition", default: .left, suite: preferencesSuite
+  )
+  static let sidebarSize = Key<SidebarSize>("sidebarSize", default: .fitContent, suite: preferencesSuite)
   static let searchVisibility = Key<SearchVisibility>("searchVisibility", default: .always)
   static let showSpecialSymbols = Key<Bool>("showSpecialSymbols", default: true)
-  static let showTitle = Key<Bool>("showTitle", default: true)
-  static let size = Key<Int>("historySize", default: 200)
-  static let sortBy = Key<Sorter.By>("sortBy", default: .lastCopiedAt)
-  static let suppressClearAlert = Key<Bool>("suppressClearAlert", default: false)
-  static let windowSize = Key<NSSize>("windowSize", default: NSSize(width: 450, height: 800))
-  static let windowPosition = Key<NSPoint>("windowPosition", default: NSPoint(x: 0.5, y: 0.8))
+  static let showTitle = Key<Bool>("showTitle", default: true, suite: preferencesSuite)
+  static let size = Key<Int>("historySize", default: 200, suite: preferencesSuite)
+  static let sortBy = Key<Sorter.By>("sortBy", default: .lastCopiedAt, suite: preferencesSuite)
+  static let suppressClearAlert = Key<Bool>("suppressClearAlert", default: false, suite: preferencesSuite)
+  static let windowSize = Key<NSSize>(
+    "windowSize", default: NSSize(width: 450, height: 800), suite: preferencesSuite
+  )
+  static let windowPosition = Key<NSPoint>(
+    "windowPosition", default: NSPoint(x: 0.5, y: 0.8), suite: preferencesSuite
+  )
   static let showApplicationIcons = Key<Bool>("showApplicationIcons", default: false)
   static let showColorSwatches = Key<Bool>("showColorSwatches", default: true)
-  static let previewWidth = Key<CGFloat>("previewWidth", default: 400)
+  static let previewWidth = Key<CGFloat>("previewWidth", default: 400, suite: preferencesSuite)
 }

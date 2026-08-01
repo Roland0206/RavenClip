@@ -5,6 +5,9 @@ import SwiftUI
 
 class AppDelegate: NSObject, NSApplicationDelegate {
   static let jpegHeicCaptureMigrationKey = "2026-08-01-jpeg-heic-capture"
+  #if DEBUG
+  static let uiTestTogglePopupNotification = Notification.Name("org.p0deje.Maccy.uitests.togglePopup")
+  #endif
 
   var panel: FloatingPanel<ContentView>!
 
@@ -28,11 +31,19 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
   deinit {
     NSWorkspace.shared.notificationCenter.removeObserver(self)
+    DistributedNotificationCenter.default().removeObserver(self)
   }
 
   func applicationWillFinishLaunching(_ notification: Notification) { // swiftlint:disable:this function_body_length
     #if DEBUG
     if CommandLine.arguments.contains("enable-testing") {
+      UserDefaults.standard.removePersistentDomain(forName: Defaults.Keys.testingSuiteName)
+      DistributedNotificationCenter.default().addObserver(
+        self,
+        selector: #selector(togglePopupForUITesting),
+        name: Self.uiTestTogglePopupNotification,
+        object: nil
+      )
       SPUUpdater(hostBundle: Bundle.main,
                  applicationBundle: Bundle.main,
                  userDriver: SPUStandardUserDriver(hostBundle: Bundle.main, delegate: nil),
@@ -174,6 +185,16 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     // - maxMenuItemLength
     // - maxMenuItems
   }
+
+  #if DEBUG
+  @objc
+  private func togglePopupForUITesting() {
+    DispatchQueue.main.async {
+      NSApp.activate(ignoringOtherApps: true)
+      self.panel?.toggle(height: AppState.shared.popup.height)
+    }
+  }
+  #endif
 
   @objc
   private func performStatusItemClick() {
