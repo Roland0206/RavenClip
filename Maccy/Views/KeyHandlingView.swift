@@ -148,7 +148,7 @@ struct KeyHandlingView<Content: View>: View {
           appState.togglePin()
           return .handled
         case .selectCurrentItem:
-          appState.select()
+          appState.select(flags: .currentModifierFlags)
           return .handled
         case .close:
           if !appState.history.cancelSearch() {
@@ -164,9 +164,10 @@ struct KeyHandlingView<Content: View>: View {
 
         if let item = appState.history.pressedShortcutItem {
           appState.navigator.select(item: item)
+          let modifierFlags = NSEvent.ModifierFlags.currentModifierFlags
           Task {
             try? await Task.sleep(for: .milliseconds(50))
-            appState.history.select(item)
+            appState.history.select(item, flags: modifierFlags)
           }
           return .handled
         }

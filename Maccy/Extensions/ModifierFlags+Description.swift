@@ -1,8 +1,14 @@
-import AppKit.NSEvent
+import AppKit
 import Carbon.HIToolbox
 
 // https://github.com/sindresorhus/KeyboardShortcuts/blob/e6b60117ec266e1e5d059f7f34815144f9762b36/Sources/KeyboardShortcuts/Utilities.swift#L308-L342
 extension NSEvent.ModifierFlags {
+  static var currentModifierFlags: Self {
+    NSApp.currentEvent?.modifierFlags
+      .intersection(.deviceIndependentFlagsMask)
+      .subtracting([.capsLock, .numericPad, .function]) ?? []
+  }
+
   var description: String {
     var description = ""
 

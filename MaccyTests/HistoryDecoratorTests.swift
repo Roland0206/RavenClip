@@ -77,6 +77,18 @@ class HistoryItemDecoratorTests: XCTestCase { // swiftlint:disable:this type_bod
     XCTAssertEqual(itemDecorator.thumbnailImage!.size, NSSize(width: 40, height: 40))
   }
 
+  func testImageSizeUsesOriginalEncodedBytesAndIsNilForText() throws {
+    let image = try XCTUnwrap(NSImage(named: "NSInfo"))
+    let decorator = historyItemDecorator(image)
+    let data = try XCTUnwrap(decorator.item.imageData)
+
+    XCTAssertEqual(
+      decorator.imageSize,
+      ByteCountFormatter.string(fromByteCount: Int64(data.count), countStyle: .file)
+    )
+    XCTAssertNil(historyItemDecorator("text").imageSize)
+  }
+
   func testCopyExtractedTextActionEnabledForRecognizedImageText() {
     let item = historyItemDecorator(NSImage(named: "NSInfo")!, recognizedText: "recognized\ntext")
     let action = CopyExtractedTextAction(selection: Selection(items: [item]))

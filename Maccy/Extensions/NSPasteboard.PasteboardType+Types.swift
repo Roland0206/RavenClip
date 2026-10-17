@@ -32,6 +32,10 @@ extension NSPasteboard.PasteboardType: Defaults.Serializable {
   // swiftlint:disable:next line_length
   static let customWebKitPasteboardData = NSPasteboard.PasteboardType(rawValue: "com.apple.WebKit.custom-pasteboard-data")
 
+  // Safari/WebKit page dumps can be tens of megabytes (#1543).
+  static let safariWebArchve = NSPasteboard.PasteboardType(rawValue: "com.apple.webarchive")
+  static let appleWebArchive = NSPasteboard.PasteboardType(rawValue: "Apple Web Archive pasteboard type")
+
   // Chromium (VSCode)
   static let customChromiumWebData = NSPasteboard.PasteboardType(rawValue: "org.chromium.web-custom-data")
   static let chromiumSourceUrl = NSPasteboard.PasteboardType(rawValue: "org.chromium.source-url")

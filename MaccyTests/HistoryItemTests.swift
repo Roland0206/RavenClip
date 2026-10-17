@@ -571,6 +571,75 @@ class PopupHistoryStoreSeamTests: XCTestCase {
 }
 
 extension PopupHistoryStoreSeamTests {
+  func testSpecialSymbolChangePreservesRecognizedImageTitle() async throws {
+    let savedSymbols = Defaults[.showSpecialSymbols]
+    let savedOCR = Defaults[.recognizeTextInImages]
+    Defaults[.showSpecialSymbols] = false
+    Defaults[.recognizeTextInImages] = false
+    defer {
+      Defaults[.showSpecialSymbols] = savedSymbols
+      Defaults[.recognizeTextInImages] = savedOCR
+    }
+    let text = historyItem("hello\nworld", lastCopiedAt: 1)
+    let image = HistoryItem(contents: [HistoryItemContent(
+      type: NSPasteboard.PasteboardType.tiff.rawValue,
+      value: try XCTUnwrap(NSImage(named: "NSInfo")?.tiffRepresentation)
+    )])
+    image.title = "recognized image text"
+    popupStore.page = PopupHistoryPage(
+      pinnedRows: [], recentRows: [PopupHistoryRow(legacyItem: text), PopupHistoryRow(legacyItem: image)]
+    )
+    let history = History(historyStore: legacyStore, popupHistoryStore: popupStore)
+    try await history.load()
+    try await Task.sleep(for: .milliseconds(25))
+    Defaults[.showSpecialSymbols] = true
+    let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+    while text.title != "hello⏎world", ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    XCTAssertEqual(text.title, "hello⏎world")
+    XCTAssertEqual(image.title, "recognized image text")
+    XCTAssertEqual(history.items.first(where: { $0.hasImage })?.title, "recognized image text")
+  }
+
+  func testCapturedCopyModifiersSurviveAsyncSelectionWithoutStrippingFormatting() async throws {
+    let savedPaste = Defaults[.pasteByDefault]
+    let savedFormatting = Defaults[.removeFormattingByDefault]
+    Defaults[.pasteByDefault] = false
+    Defaults[.removeFormattingByDefault] = true
+    let board = NSPasteboard.general
+    let previous: [NSPasteboardItem] = board.pasteboardItems?.map { source in
+      let copy = NSPasteboardItem()
+      for type in source.types {
+        if let data = source.data(forType: type) { copy.setData(data, forType: type) }
+      }
+      return copy
+    } ?? []
+    defer {
+      Defaults[.pasteByDefault] = savedPaste
+      Defaults[.removeFormattingByDefault] = savedFormatting
+      board.clearContents()
+      board.writeObjects(previous)
+    }
+    let value = "synthetic formatted copy"
+    let rtf = try XCTUnwrap(NSAttributedString(string: value).rtf(
+      from: NSRange(location: 0, length: value.utf16.count), documentAttributes: [:]
+    ))
+    let item = HistoryItem(contents: [
+      HistoryItemContent(type: NSPasteboard.PasteboardType.string.rawValue, value: Data(value.utf8)),
+      HistoryItemContent(type: NSPasteboard.PasteboardType.rtf.rawValue, value: rtf)
+    ])
+    let history = History(historyStore: legacyStore, popupHistoryStore: popupStore)
+    let capturedFlags: NSEvent.ModifierFlags = .command // Copy-only; never inject a paste event.
+    let task = Task { @MainActor in
+      try await Task.sleep(for: .milliseconds(25))
+      history.select(HistoryItemDecorator(item), flags: capturedFlags)
+    }
+    try await task.value
+    XCTAssertEqual(board.string(forType: .string), value)
+    XCTAssertEqual(board.data(forType: .rtf), rtf)
+  }
+
   func testHistoryCancelSearchDuringDebounceKeepsPreviousResults() async throws {
     let cached = historyItem("cached", lastCopiedAt: 1)
     popupStore.page = PopupHistoryPage(pinnedRows: [], recentRows: [PopupHistoryRow(legacyItem: cached)])

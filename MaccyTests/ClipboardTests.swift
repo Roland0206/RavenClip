@@ -350,3 +350,44 @@ class ClipboardTests: XCTestCase {
   }
 }
 // swiftlint:enable type_body_length
+
+@MainActor
+class ClipboardPersistabilityTests: XCTestCase {
+  func testSafariArchivesAreNotCapturedButTextIsPreserved() {
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    let clipboard = Clipboard(pasteboard: board)
+    let savedEnabled = Defaults[.enabledPasteboardTypes]
+    let savedIgnoredApps = Defaults[.ignoredApps]
+    let savedIgnoreEvents = Defaults[.ignoreEvents]
+    let savedIgnoreAllApps = Defaults[.ignoreAllAppsExceptListed]
+    defer {
+      Defaults[.enabledPasteboardTypes] = savedEnabled
+      Defaults[.ignoredApps] = savedIgnoredApps
+      Defaults[.ignoreEvents] = savedIgnoreEvents
+      Defaults[.ignoreAllAppsExceptListed] = savedIgnoreAllApps
+    }
+    Defaults[.enabledPasteboardTypes] = [.string]
+    Defaults[.ignoredApps] = []
+    Defaults[.ignoreEvents] = false
+    Defaults[.ignoreAllAppsExceptListed] = false
+    var captured: HistoryItem?
+    clipboard.onNewCopy { captured = $0 }
+    let item = NSPasteboardItem()
+    item.setString("synthetic Safari text", forType: .string)
+    item.setData(Data(repeating: 0x61, count: 1024), forType: .safariWebArchve)
+    item.setData(Data(repeating: 0x62, count: 1024), forType: .appleWebArchive)
+    board.clearContents()
+    XCTAssertTrue(board.writeObjects([item]))
+
+    clipboard.checkForChangesInPasteboard()
+
+    XCTAssertEqual(captured?.text, "synthetic Safari text")
+    XCTAssertEqual(captured?.contents.map(\.type), [NSPasteboard.PasteboardType.string.rawValue])
+    XCTAssertFalse(clipboard.isPersistable(.safariWebArchve))
+    XCTAssertFalse(clipboard.isPersistable(.appleWebArchive))
+    XCTAssertFalse(clipboard.isPersistable(NSPasteboard.PasteboardType("dyn.synthetic")))
+    XCTAssertFalse(clipboard.isPersistable(NSPasteboard.PasteboardType("com.microsoft.ole.source.synthetic")))
+    XCTAssertTrue(clipboard.isPersistable(.html))
+  }
+}

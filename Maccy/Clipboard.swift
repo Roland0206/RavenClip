@@ -10,7 +10,7 @@ class Clipboard {
   private var onNewCopyHooks: [OnNewCopyHook] = []
   var changeCount: Int
 
-  private let pasteboard = NSPasteboard.general
+  private let pasteboard: NSPasteboard
 
   private var timer: Timer?
 
@@ -27,14 +27,25 @@ class Clipboard {
     .tiff
   ]
   private let ignoredTypes = NSPasteboard.PasteboardType.privacyMarkerTypes
+  private let unpersistableTypes: Set<NSPasteboard.PasteboardType> = [
+    .appleWebArchive,
+    .safariWebArchve
+  ]
 
   private var enabledTypes: Set<NSPasteboard.PasteboardType> { Defaults[.enabledPasteboardTypes] }
   private var disabledTypes: Set<NSPasteboard.PasteboardType> { supportedTypes.subtracting(enabledTypes) }
 
   private var sourceApp: NSRunningApplication? { NSWorkspace.shared.frontmostApplication }
 
-  init() {
+  init(pasteboard: NSPasteboard = .general) {
+    self.pasteboard = pasteboard
     changeCount = pasteboard.changeCount
+  }
+
+  func isPersistable(_ type: NSPasteboard.PasteboardType) -> Bool {
+    !unpersistableTypes.contains(type) &&
+      !type.rawValue.hasPrefix(microsoftSourcePrefix) &&
+      !type.rawValue.hasPrefix(dynamicTypePrefix)
   }
 
   func onNewCopy(_ hook: @escaping OnNewCopyHook) {
@@ -190,8 +201,7 @@ class Clipboard {
 
       types = types
         .subtracting(disabledTypes)
-        .filter { !$0.rawValue.starts(with: dynamicTypePrefix) }
-        .filter { !$0.rawValue.starts(with: microsoftSourcePrefix) }
+        .filter(isPersistable)
 
       // Avoid reading Microsoft Word links from bookmarks and cross-references.
       // https://github.com/p0deje/Maccy/issues/613

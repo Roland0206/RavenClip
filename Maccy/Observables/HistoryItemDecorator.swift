@@ -134,6 +134,11 @@ class HistoryItemDecorator: Identifiable, Hashable, HasVisibility {
   var thumbnailImage: NSImage?
   var applicationImage: ApplicationImage
 
+  @ObservationIgnored
+  private(set) lazy var imageSize: String? = item.imageData.map {
+    ByteCountFormatter.string(fromByteCount: Int64($0.count), countStyle: .file)
+  }
+
   var isPinned: Bool { item.pin != nil }
   var isUnpinned: Bool { item.pin == nil }
 
