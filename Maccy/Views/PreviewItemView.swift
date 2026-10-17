@@ -53,7 +53,7 @@ struct PreviewItemView: View {
           }
         }
       } else {
-        PreviewTextView(content: item.previewSearchContent(query: searchQuery))
+        SearchablePreviewTextView(item: item, query: searchQuery)
       }
 
       Spacer(minLength: 0)
@@ -105,6 +105,36 @@ struct PreviewItemView: View {
       }
     }
     .controlSize(.small)
+  }
+}
+
+private struct SearchablePreviewTextView: View {
+  let item: HistoryItemDecorator
+  let query: String
+
+  private struct Request: Hashable {
+    let itemID: UUID
+    let query: String
+  }
+
+  @State private var content = PreviewSearchContent(text: "", query: "")
+  @State private var displayedItemID: UUID?
+
+  var body: some View {
+    PreviewTextView(content: content)
+      .task(id: Request(itemID: item.id, query: query)) {
+        // Keep typing independent of scanning and highlighting large clipboard entries.
+        if displayedItemID == item.id {
+          do {
+            try await Task.sleep(for: .milliseconds(100))
+          } catch {
+            return
+          }
+        }
+        guard !Task.isCancelled, let result = await item.loadPreviewSearchContent(query: query) else { return }
+        content = result
+        displayedItemID = item.id
+      }
   }
 }
 

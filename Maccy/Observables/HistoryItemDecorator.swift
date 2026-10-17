@@ -12,7 +12,7 @@ private func exactMatchRanges(in text: String, query: String) -> [Range<String.I
 
   var ranges: [Range<String.Index>] = []
   var searchStart = text.startIndex
-  while searchStart < text.endIndex,
+  while !Task.isCancelled, searchStart < text.endIndex,
         let range = text.range(of: query, options: exactMatchOptions, range: searchStart..<text.endIndex) {
     ranges.append(range)
     searchStart = range.upperBound
@@ -29,8 +29,9 @@ struct PreviewSearchContent: Equatable {
   var firstMatchRange: NSRange? { matchRanges.first }
 
   init(text: String, query: String) {
-    guard let firstMatch = exactMatchRanges(in: text, query: query).first else {
-      self.text = text.shortened(to: Self.maximumLength)
+    let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !query.isEmpty, let firstMatch = text.range(of: query, options: exactMatchOptions) else {
+      self.text = String(text.prefix(Self.maximumLength))
       matchRanges = []
       return
     }
@@ -41,17 +42,15 @@ struct PreviewSearchContent: Equatable {
   }
 
   private static func window(in text: String, around match: Range<String.Index>) -> String {
-    let textLength = text.count
-    let matchOffset = text.distance(from: text.startIndex, to: match.lowerBound)
     let matchLength = text.distance(from: match.lowerBound, to: match.upperBound)
     let windowLength = max(maximumLength, matchLength)
-    guard textLength > windowLength else { return text }
-
     let leadingContext = (windowLength - matchLength) / 2
-    let startOffset = min(max(0, matchOffset - leadingContext), textLength - windowLength)
-    let startIndex = text.index(text.startIndex, offsetBy: startOffset)
-    let endIndex = text.index(startIndex, offsetBy: windowLength)
-    return String(text[startIndex..<endIndex])
+    var start = text.index(match.lowerBound, offsetBy: -leadingContext, limitedBy: text.startIndex) ?? text.startIndex
+    let end = text.index(start, offsetBy: windowLength, limitedBy: text.endIndex) ?? text.endIndex
+    if end == text.endIndex {
+      start = text.index(end, offsetBy: -windowLength, limitedBy: text.startIndex) ?? text.startIndex
+    }
+    return String(text[start..<end])
   }
 
 }
@@ -86,13 +85,28 @@ class HistoryItemDecorator: Identifiable, Hashable, HasVisibility {
   var application: String? { cachedApplication }
 
   @ObservationIgnored private lazy var cachedPreviewSourceText = item.previewableText
-  @ObservationIgnored private lazy var cachedPreviewText = cachedPreviewSourceText.shortened(
-    to: PreviewSearchContent.maximumLength
+  @ObservationIgnored private lazy var cachedPreviewText = String(
+    cachedPreviewSourceText.prefix(PreviewSearchContent.maximumLength)
   )
   var previewText: String { cachedPreviewText }
 
   func previewSearchContent(query: String) -> PreviewSearchContent {
     PreviewSearchContent(text: cachedPreviewSourceText, query: query)
+  }
+
+  @MainActor
+  func loadPreviewSearchContent(query: String) async -> PreviewSearchContent? {
+    let text = cachedPreviewSourceText
+    let task = Task.detached(priority: .userInitiated) { () -> PreviewSearchContent? in
+      guard !Task.isCancelled else { return nil }
+      return PreviewSearchContent(text: text, query: query)
+    }
+    return await withTaskCancellationHandler {
+      let content = await task.value
+      return Task.isCancelled ? nil : content
+    } onCancel: {
+      task.cancel()
+    }
   }
 
   @ObservationIgnored private let accessoryImageGenerator: AccessoryImageGenerator

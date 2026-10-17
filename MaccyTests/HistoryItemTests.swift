@@ -568,6 +568,54 @@ class PopupHistoryStoreSeamTests: XCTestCase {
     XCTAssertEqual(history.searchStatus, .succeeded)
   }
 
+}
+
+extension PopupHistoryStoreSeamTests {
+  func testHistoryCancelSearchDuringDebounceKeepsPreviousResults() async throws {
+    let cached = historyItem("cached", lastCopiedAt: 1)
+    popupStore.page = PopupHistoryPage(pinnedRows: [], recentRows: [PopupHistoryRow(legacyItem: cached)])
+    let history = History(historyStore: legacyStore, popupHistoryStore: popupStore)
+    try await history.load()
+
+    history.searchQuery = "pending"
+    XCTAssertTrue(history.cancelSearch())
+    try await Task.sleep(for: .milliseconds(400))
+
+    XCTAssertTrue(popupStore.searchRequests.isEmpty)
+    XCTAssertEqual(history.items.map(\.item.title), ["cached"])
+    XCTAssertEqual(history.searchQuery, "pending")
+    XCTAssertEqual(history.searchStatus, .idle)
+    XCTAssertFalse(history.cancelSearch())
+  }
+
+  func testHistoryKeepsNavigationDuringSearchAndRejectsCancelledResponse() async throws {
+    let rows = ["first", "second"].enumerated().map { index, title in
+      PopupHistoryRow(legacyItem: historyItem(title, lastCopiedAt: TimeInterval(index)))
+    }
+    popupStore.page = PopupHistoryPage(pinnedRows: [], recentRows: rows)
+    popupStore.searchPages["pending"] = PopupHistorySearchPage(rows: [], nextOffset: nil)
+    popupStore.searchDelays["pending"] = 800_000_000
+    popupStore.ignoreSearchCancellation = true
+    let history = History(historyStore: legacyStore, popupHistoryStore: popupStore)
+    try await history.load()
+    let previousItems = history.items
+    let navigator = NavigationManager(history: history, footer: Footer())
+    navigator.highlightFirst()
+
+    history.searchQuery = "pending"
+    try await Task.sleep(for: .milliseconds(400))
+    XCTAssertEqual(popupStore.searchRequests.map(\.query), ["pending"])
+    navigator.highlightNext()
+    XCTAssertEqual(navigator.leadSelection, previousItems[1].id)
+    XCTAssertEqual(history.items, previousItems)
+
+    XCTAssertTrue(history.cancelSearch())
+    try await Task.sleep(for: .milliseconds(100))
+    XCTAssertEqual(history.items, previousItems)
+    XCTAssertEqual(navigator.leadSelection, previousItems[1].id)
+    XCTAssertEqual(history.searchStatus, .idle)
+  }
+
   func testHistoryDeleteUsesPopupStoreRowMutation() async throws {
     let item = historyItem("delete me", lastCopiedAt: 1)
     let row = PopupHistoryRow(legacyItem: item)
@@ -671,6 +719,7 @@ private final class RecordingPopupHistoryStore: PopupHistoryStore, ArchiveSearch
   var searchRequests: [ArchiveSearchRequest] = []
   var searchPages: [String: PopupHistorySearchPage] = [:]
   var searchDelays: [String: UInt64] = [:]
+  var ignoreSearchCancellation = false
   var failedSearchQueries = Set<String>()
   var failedMaterializationRowIDs = Set<String>()
   var page = PopupHistoryPage(pinnedRows: [], recentRows: [])
@@ -701,7 +750,11 @@ private final class RecordingPopupHistoryStore: PopupHistoryStore, ArchiveSearch
   func search(_ request: ArchiveSearchRequest) async throws -> PopupHistorySearchPage {
     searchRequests.append(request)
     if let delay = searchDelays[request.query] {
-      try await Task.sleep(nanoseconds: delay)
+      do {
+        try await Task.sleep(nanoseconds: delay)
+      } catch {
+        if !ignoreSearchCancellation { throw error }
+      }
     }
     if failedSearchQueries.contains(request.query) {
       throw RecordingPopupHistoryStoreError.searchFailed

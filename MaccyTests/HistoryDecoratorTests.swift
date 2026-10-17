@@ -179,6 +179,14 @@ class HistoryItemDecoratorTests: XCTestCase { // swiftlint:disable:this type_bod
     XCTAssertEqual((content.text as NSString).substring(with: firstRange), query)
   }
 
+  func testPreviewSearchContentBoundsRepeatedMatchesInLargeEntries() {
+    let content = PreviewSearchContent(text: String(repeating: "needle ", count: 100_000), query: "needle")
+
+    XCTAssertLessThanOrEqual(content.text.count, PreviewSearchContent.maximumLength)
+    XCTAssertFalse(content.matchRanges.isEmpty)
+    XCTAssertTrue(content.matchRanges.allSatisfy { NSMaxRange($0) <= content.text.utf16.count })
+  }
+
   func testPreviewSearchContentHighlightsEveryCaseInsensitiveExactMatch() {
     let content = PreviewSearchContent(text: "Needle middle NEEDLE", query: "needle")
 
@@ -186,11 +194,11 @@ class HistoryItemDecoratorTests: XCTestCase { // swiftlint:disable:this type_bod
     XCTAssertEqual(content.firstMatchRange, content.matchRanges.first)
   }
 
-  func testPreviewViewScrollsToAndHighlightsDeepExactMatch() throws {
+  func testPreviewViewScrollsToAndHighlightsDeepExactMatch() async throws {
     Defaults[.highlightMatch] = .color
     let query = "Exact Needle"
     let text = String(repeating: "before ", count: 2_000) + query + String(repeating: " after", count: 2_000)
-    let textView = try previewTextView(text: text, query: query)
+    let textView = try await previewTextView(text: text, query: query)
     let matchRange = (textView.string as NSString).range(of: query)
     XCTAssertNotEqual(matchRange.location, NSNotFound)
     let layoutManager = try XCTUnwrap(textView.layoutManager)
@@ -206,10 +214,10 @@ class HistoryItemDecoratorTests: XCTestCase { // swiftlint:disable:this type_bod
     XCTAssertEqual(backgroundColor, .findHighlightColor)
   }
 
-  func testPreviewViewUsesConfiguredUnderlineStyle() throws {
+  func testPreviewViewUsesConfiguredUnderlineStyle() async throws {
     Defaults[.highlightMatch] = .underline
     let query = "Needle"
-    let textView = try previewTextView(text: "Before \(query) after", query: query)
+    let textView = try await previewTextView(text: "Before \(query) after", query: query)
     let matchRange = (textView.string as NSString).range(of: query)
     let underlineStyle = textView.textStorage?.attribute(
       .underlineStyle,
@@ -220,10 +228,10 @@ class HistoryItemDecoratorTests: XCTestCase { // swiftlint:disable:this type_bod
     XCTAssertEqual(underlineStyle, NSUnderlineStyle.single.rawValue)
   }
 
-  func testPreviewViewCanDisableMatchStyling() throws {
+  func testPreviewViewCanDisableMatchStyling() async throws {
     Defaults[.highlightMatch] = .disabled
     let query = "Needle"
-    let textView = try previewTextView(text: "Before \(query) after", query: query)
+    let textView = try await previewTextView(text: "Before \(query) after", query: query)
     let matchRange = (textView.string as NSString).range(of: query)
 
     XCTAssertNil(textView.textStorage?.attribute(
@@ -238,13 +246,20 @@ class HistoryItemDecoratorTests: XCTestCase { // swiftlint:disable:this type_bod
     ))
   }
 
-  private func previewTextView(text: String, query: String) throws -> NSTextView {
+  private func previewTextView(text: String, query: String) async throws -> NSTextView {
     let itemDecorator = historyItemDecorator(text)
     let host = NSHostingView(rootView: PreviewItemView(item: itemDecorator, searchQuery: query))
     host.frame = NSRect(x: 0, y: 0, width: 320, height: 400)
-    host.layoutSubtreeIfNeeded()
-    RunLoop.current.run(until: Date.now.addingTimeInterval(0.05))
-    host.layoutSubtreeIfNeeded()
+    let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+    while ContinuousClock.now < deadline {
+      host.layoutSubtreeIfNeeded()
+      if let textView = descendant(of: NSTextView.self, in: host),
+         textView.string.localizedCaseInsensitiveContains(query) {
+        return textView
+      }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    XCTFail("Preview did not finish loading")
     return try XCTUnwrap(descendant(of: NSTextView.self, in: host))
   }
 

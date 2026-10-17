@@ -64,7 +64,7 @@ struct ArchiveRecentPage: Equatable {
   var hasMore: Bool { nextCursor != nil }
 }
 
-enum ArchiveSearchMode: Equatable {
+enum ArchiveSearchMode: Equatable, Sendable {
   case exact
   case prefix
   case fuzzy
@@ -72,7 +72,7 @@ enum ArchiveSearchMode: Equatable {
   case mixed
 }
 
-struct ArchiveSearchRequest: Equatable {
+struct ArchiveSearchRequest: Equatable, Sendable {
   let query: String
   let mode: ArchiveSearchMode
   let limit: Int
@@ -94,7 +94,7 @@ struct ArchiveSearchRequest: Equatable {
   }
 }
 
-struct ArchiveSearchPage: Equatable {
+struct ArchiveSearchPage: Equatable, Sendable {
   let items: [ArchiveItemSnapshot]
   let nextOffset: Int?
 
@@ -279,7 +279,7 @@ struct ArchiveRetentionConfiguration: Equatable {
   }
 }
 
-struct ArchiveItemSnapshot: Equatable, FetchableRecord {
+struct ArchiveItemSnapshot: Equatable, FetchableRecord, Sendable {
   let id: Int64
   let sourceAppBundleIdentifier: String?
   let sourceAppName: String?
@@ -315,7 +315,7 @@ struct ArchiveItemSnapshot: Equatable, FetchableRecord {
   }
 }
 
-enum ArchivePayloadStorageKind: String, Hashable {
+enum ArchivePayloadStorageKind: String, Hashable, Sendable {
   case inline
   case external
 }
@@ -334,7 +334,7 @@ enum ArchivePayloadStoreError: LocalizedError, Equatable {
   }
 }
 
-struct ArchiveRepresentationSnapshot: Equatable, FetchableRecord {
+struct ArchiveRepresentationSnapshot: Equatable, FetchableRecord, Sendable {
   let itemID: Int64
   let type: String
   let value: Data
@@ -404,7 +404,7 @@ struct ArchivePayloadFile: Equatable {
   let byteCount: Int
 }
 
-struct ArchivePayloadStore {
+struct ArchivePayloadStore: Sendable {
   static let defaultRootDirectory = URL.applicationSupportDirectory.appending(path: "Maccy/Payloads")
 
   let rootDirectory: URL
@@ -855,6 +855,25 @@ final class ArchiveMaintenanceScheduler {
   }
 }
 
+// CPU search stages also need cancellation checks between candidates. GRDB's
+// async read handles cancellation of SQL on its own dedicated reader connection.
+private final class ArchiveSearchCancellation: @unchecked Sendable {
+  private let lock = NSLock()
+  private var isCancelled = false
+
+  func cancel() {
+    lock.lock()
+    defer { lock.unlock() }
+    isCancelled = true
+  }
+
+  func check() throws {
+    lock.lock()
+    defer { lock.unlock() }
+    if isCancelled { throw CancellationError() }
+  }
+}
+
 final class ArchiveDatabase {
   static let defaultURL = URL.applicationSupportDirectory.appending(path: "Maccy/Archive.sqlite")
 
@@ -1064,6 +1083,62 @@ final class ArchiveDatabase {
   }
 
   func search(_ request: ArchiveSearchRequest) throws -> ArchiveSearchPage {
+    try pool.read { database in
+      try Self.search(request, in: database, checkCancellation: {})
+    }
+  }
+
+  func searchAsync(_ request: ArchiveSearchRequest) async throws -> ArchiveSearchPage {
+    let cancellation = ArchiveSearchCancellation()
+    return try await withTaskCancellationHandler {
+      try Task.checkCancellation()
+      return try await pool.read { database in
+        try Self.search(request, in: database, checkCancellation: cancellation.check)
+      }
+    } onCancel: {
+      cancellation.cancel()
+    }
+  }
+
+  func searchResultItems(ids: [Int64]) async throws -> [ArchiveItemSnapshot] {
+    guard !ids.isEmpty else { return [] }
+    let cancellation = ArchiveSearchCancellation()
+    let payloadStore = self.payloadStore
+    return try await withTaskCancellationHandler {
+      try Task.checkCancellation()
+      return try await pool.read { database in
+        let placeholders = Array(repeating: "?", count: ids.count).joined(separator: ", ")
+        let items = try Self.fetchArchiveItems(
+          database,
+          sql: """
+            \(Self.archiveItemSelectSQL)
+            WHERE clipboard_items.id IN (\(placeholders)) AND clipboard_items.deleted_at IS NULL
+            """,
+          arguments: StatementArguments(ids)
+        )
+        return try items.compactMap { item -> ArchiveItemSnapshot? in
+          try cancellation.check()
+          var item = item
+          do {
+            item.representations = try item.representations.map { try $0.resolvingPayload(with: payloadStore) }
+          } catch {
+            // A missing external payload must not hide otherwise healthy search results.
+            return nil
+          }
+          return item
+        }
+      }
+    } onCancel: {
+      cancellation.cancel()
+    }
+  }
+
+  private static func search(
+    _ request: ArchiveSearchRequest,
+    in database: Database,
+    checkCancellation: () throws -> Void
+  ) throws -> ArchiveSearchPage {
+    try checkCancellation()
     let normalizedQuery = request.query.trimmingCharacters(in: .whitespacesAndNewlines)
     let limit = max(request.limit, 0)
     let offset = max(request.offset, 0)
@@ -1073,29 +1148,38 @@ final class ArchiveDatabase {
 
     switch request.mode {
     case .exact:
-      return try searchFTS(query: normalizedQuery, prefix: false, limit: limit, offset: offset)
+      return try searchFTS(query: normalizedQuery, prefix: false, limit: limit, offset: offset, database: database)
     case .prefix:
-      return try searchFTS(query: normalizedQuery, prefix: true, limit: limit, offset: offset)
+      return try searchFTS(query: normalizedQuery, prefix: true, limit: limit, offset: offset, database: database)
     case .fuzzy:
-      return try searchFuzzy(request, limit: limit, offset: offset)
+      return try searchFuzzy(
+        request, limit: limit, offset: offset, database: database, checkCancellation: checkCancellation
+      )
     case .regexp:
-      return try searchBoundedCandidates(request, limit: limit, offset: offset) {
+      return try searchBoundedCandidates(
+        request, database: database, checkCancellation: checkCancellation
+      ) {
         Self.regularExpressionMatcher(query: $0, item: $1)
       }
     case .mixed:
-      let exactPage = try searchFTS(query: normalizedQuery, prefix: false, limit: limit, offset: offset)
+      let exactPage = try searchFTS(
+        query: normalizedQuery, prefix: false, limit: limit, offset: offset, database: database
+      )
+      try checkCancellation()
       if !exactPage.items.isEmpty { return exactPage }
 
       let regexpPage = try searchBoundedCandidates(
         request,
-        limit: limit,
-        offset: offset
+        database: database,
+        checkCancellation: checkCancellation
       ) {
         Self.regularExpressionMatcher(query: $0, item: $1)
       }
       if !regexpPage.items.isEmpty { return regexpPage }
 
-      return try searchFuzzy(request, limit: limit, offset: offset)
+      return try searchFuzzy(
+        request, limit: limit, offset: offset, database: database, checkCancellation: checkCancellation
+      )
     }
   }
 
@@ -1354,34 +1438,36 @@ final class ArchiveDatabase {
     }
   }
 
-  private func searchFTS(query: String, prefix: Bool, limit: Int, offset: Int) throws -> ArchiveSearchPage {
+  private static func searchFTS(
+    query: String, prefix: Bool, limit: Int, offset: Int, database: Database
+  ) throws -> ArchiveSearchPage {
     guard let matchQuery = Self.ftsQuery(for: query, prefix: prefix) else {
       return ArchiveSearchPage(items: [], nextOffset: nil)
     }
 
     let fetchLimit = limit + 1
-    return try pool.read { db in
-      var items = try Self.fetchArchiveItemSummaries(
-        db,
-        sql: Self.searchItemsSQL,
-        arguments: [matchQuery, fetchLimit, offset]
-      )
-      let hasMore = items.count > limit
-      if hasMore {
-        items.removeLast()
-      }
-
-      return ArchiveSearchPage(
-        items: items,
-        nextOffset: hasMore ? offset + limit : nil
-      )
+    var items = try Self.fetchArchiveItemSummaries(
+      database,
+      sql: Self.searchItemsSQL,
+      arguments: [matchQuery, fetchLimit, offset]
+    )
+    let hasMore = items.count > limit
+    if hasMore {
+      items.removeLast()
     }
+
+    return ArchiveSearchPage(
+      items: items,
+      nextOffset: hasMore ? offset + limit : nil
+    )
   }
 
-  private func searchFuzzy(
+  private static func searchFuzzy(
     _ request: ArchiveSearchRequest,
     limit: Int,
-    offset: Int
+    offset: Int,
+    database: Database,
+    checkCancellation: () throws -> Void
   ) throws -> ArchiveSearchPage {
     let candidateLimit = max(request.candidateLimit, 0)
     guard candidateLimit > 0 else {
@@ -1389,11 +1475,16 @@ final class ArchiveDatabase {
     }
 
     let matchQuery = Self.fuzzyFTSQuery(for: request.query)
-    var candidates = try fuzzySearchCandidates(matching: matchQuery, limit: candidateLimit)
-    var rankedMatches = Self.rankFuzzyMatches(query: request.query, candidates: candidates)
+    var candidates = try fuzzySearchCandidates(matching: matchQuery, limit: candidateLimit, database: database)
+    var rankedMatches = try Self.rankFuzzyMatches(
+      query: request.query, candidates: candidates, checkCancellation: checkCancellation
+    )
     if rankedMatches.isEmpty, matchQuery != nil {
-      candidates = try fuzzySearchCandidates(matching: nil, limit: candidateLimit)
-      rankedMatches = Self.rankFuzzyMatches(query: request.query, candidates: candidates)
+      try checkCancellation()
+      candidates = try fuzzySearchCandidates(matching: nil, limit: candidateLimit, database: database)
+      rankedMatches = try Self.rankFuzzyMatches(
+        query: request.query, candidates: candidates, checkCancellation: checkCancellation
+      )
     }
 
     let pageItems = rankedMatches.dropFirst(offset).prefix(limit).map(\.item)
@@ -1404,30 +1495,29 @@ final class ArchiveDatabase {
     )
   }
 
-  private func fuzzySearchCandidates(
+  private static func fuzzySearchCandidates(
     matching matchQuery: String?,
-    limit: Int
+    limit: Int,
+    database: Database
   ) throws -> [ArchiveItemSnapshot] {
-    try pool.read { database in
-      if let matchQuery {
-        return try Self.fetchArchiveItemSummaries(
-          database,
-          sql: Self.fuzzySearchCandidateItemsSQL,
-          arguments: [matchQuery, limit]
-        )
-      }
+    if let matchQuery {
       return try Self.fetchArchiveItemSummaries(
         database,
-        sql: Self.searchCandidateItemsSQL,
-        arguments: [limit]
+        sql: Self.fuzzySearchCandidateItemsSQL,
+        arguments: [matchQuery, limit]
       )
     }
+    return try Self.fetchArchiveItemSummaries(
+      database,
+      sql: Self.searchCandidateItemsSQL,
+      arguments: [limit]
+    )
   }
 
-  private func searchBoundedCandidates(
+  private static func searchBoundedCandidates(
     _ request: ArchiveSearchRequest,
-    limit: Int,
-    offset: Int,
+    database: Database,
+    checkCancellation: () throws -> Void,
     matcher: (String, ArchiveItemSnapshot) -> Bool
   ) throws -> ArchiveSearchPage {
     let candidateLimit = max(request.candidateLimit, 0)
@@ -1435,14 +1525,17 @@ final class ArchiveDatabase {
       return ArchiveSearchPage(items: [], nextOffset: nil)
     }
 
-    let candidates = try pool.read { db in
-      try Self.fetchArchiveItemSummaries(
-        db,
-        sql: Self.searchCandidateItemsSQL,
-        arguments: [candidateLimit]
-      )
+    let candidates = try Self.fetchArchiveItemSummaries(
+      database,
+      sql: Self.searchCandidateItemsSQL,
+      arguments: [candidateLimit]
+    )
+    let matches = try candidates.filter {
+      try checkCancellation()
+      return matcher(request.query, $0)
     }
-    let matches = candidates.filter { matcher(request.query, $0) }
+    let offset = max(request.offset, 0)
+    let limit = max(request.limit, 0)
     let pageItems = Array(matches.dropFirst(offset).prefix(limit))
     let hasMore = matches.count > offset + pageItems.count
 
@@ -1627,7 +1720,7 @@ final class ArchiveDatabase {
 
     for scalar in query.unicodeScalars {
       if CharacterSet.alphanumerics.contains(scalar) {
-        current.append(String(scalar))
+        current.unicodeScalars.append(scalar)
       } else if !current.isEmpty {
         tokens.append(current)
         current = ""
@@ -1685,10 +1778,14 @@ final class ArchiveDatabase {
 
   private static func rankFuzzyMatches(
     query: String,
-    candidates: [ArchiveItemSnapshot]
-  ) -> [(item: ArchiveItemSnapshot, score: Double)] {
-    candidates.compactMap { item -> (item: ArchiveItemSnapshot, score: Double)? in
-      guard let score = fuzzySearchScore(query: query, item: item) else { return nil }
+    candidates: [ArchiveItemSnapshot],
+    checkCancellation: () throws -> Void
+  ) throws -> [(item: ArchiveItemSnapshot, score: Double)] {
+    let queryTokens = searchTokens(in: normalizedFuzzyText(query))
+    guard !queryTokens.isEmpty else { return [] }
+    return try candidates.compactMap { item -> (item: ArchiveItemSnapshot, score: Double)? in
+      try checkCancellation()
+      guard let score = fuzzySearchScore(queryTokens: queryTokens, item: item) else { return nil }
       return (item, score)
     }.sorted {
       if $0.score != $1.score { return $0.score < $1.score }
@@ -1697,15 +1794,14 @@ final class ArchiveDatabase {
     }
   }
 
-  private static func fuzzySearchScore(query: String, item: ArchiveItemSnapshot) -> Double? {
-    let queryTokens = searchTokens(in: normalizedFuzzyText(query))
-    guard !queryTokens.isEmpty else { return nil }
-
-    var searchText = searchableText(for: item)
-    if searchText.count > fuzzySearchLimit {
-      searchText = String(searchText.prefix(fuzzySearchLimit))
-    }
-    let itemTokens = searchTokens(in: normalizedFuzzyText(searchText))
+  private static func fuzzySearchScore(queryTokens: [String], item: ArchiveItemSnapshot) -> Double? {
+    // Bound each field before concatenation: clipboard payloads can contain millions of characters.
+    let searchText = [item.title, item.searchTitle, item.searchText]
+      .compactMap { $0 }
+      .map { String($0.prefix(fuzzySearchLimit)) }
+      .joined(separator: " ")
+      .prefix(fuzzySearchLimit)
+    let itemTokens = searchTokens(in: normalizedFuzzyText(String(searchText)))
     guard !itemTokens.isEmpty else { return nil }
 
     if queryTokens.count == 1, itemTokens.count > 1 {
@@ -1713,11 +1809,20 @@ final class ArchiveDatabase {
       if isSubsequence(queryTokens[0], of: initials) { return 0.1 }
     }
 
-    let scores = queryTokens.compactMap { queryToken in
-      itemTokens.compactMap { fuzzyTokenScore(query: queryToken, candidate: $0) }.min()
+    var seen = Set<String>()
+    let uniqueTokens = itemTokens.filter { seen.insert($0).inserted }
+    var totalScore = 0.0
+    for queryToken in queryTokens {
+      var bestScore: Double?
+      for candidate in uniqueTokens {
+        guard let score = fuzzyTokenScore(query: queryToken, candidate: candidate) else { continue }
+        bestScore = min(bestScore ?? score, score)
+        if score == 0 { break }
+      }
+      guard let bestScore else { return nil }
+      totalScore += bestScore
     }
-    guard scores.count == queryTokens.count else { return nil }
-    return scores.reduce(0, +) / Double(scores.count)
+    return totalScore / Double(queryTokens.count)
   }
 
   private static func fuzzyTokenScore(query: String, candidate: String) -> Double? {
@@ -1730,40 +1835,48 @@ final class ArchiveDatabase {
       return isSubsequence(query, of: candidate) ? 0.4 : nil
     }
 
-    let distance = damerauLevenshteinDistance(query, candidate)
+    let distance = damerauLevenshteinDistance(query, candidate, maximumDistance: maximumDistance)
     if distance <= maximumDistance {
       return Double(distance) / Double(max(query.count, candidate.count))
     }
     return isSubsequence(query, of: candidate) ? 0.4 : nil
   }
 
-  private static func damerauLevenshteinDistance(_ lhs: String, _ rhs: String) -> Int {
+  private static func damerauLevenshteinDistance(
+    _ lhs: String, _ rhs: String, maximumDistance: Int
+  ) -> Int {
     let lhs = Array(lhs)
     let rhs = Array(rhs)
-    var distances = Array(
-      repeating: Array(repeating: 0, count: rhs.count + 1),
-      count: lhs.count + 1
-    )
-    for index in lhs.indices { distances[index + 1][0] = index + 1 }
-    for index in rhs.indices { distances[0][index + 1] = index + 1 }
+    guard !lhs.isEmpty else { return rhs.count }
+    guard !rhs.isEmpty else { return lhs.count }
+    let unmatched = maximumDistance + 1
+    var previousPrevious = Array(repeating: unmatched, count: rhs.count + 1)
+    var previous = Array(0...rhs.count)
 
-    for lhsIndex in lhs.indices {
-      for rhsIndex in rhs.indices {
-        distances[lhsIndex + 1][rhsIndex + 1] = min(
-          distances[lhsIndex][rhsIndex + 1] + 1,
-          distances[lhsIndex + 1][rhsIndex] + 1,
-          distances[lhsIndex][rhsIndex] + (lhs[lhsIndex] == rhs[rhsIndex] ? 0 : 1)
+    // Only distances within the accepted band affect ranking. Keep three rows
+    // for adjacent transpositions instead of allocating the full matrix.
+    for row in 1...lhs.count {
+      var current = Array(repeating: unmatched, count: rhs.count + 1)
+      current[0] = row
+      let lower = max(1, row - maximumDistance)
+      let upper = min(rhs.count, row + maximumDistance)
+      guard lower <= upper else { return unmatched }
+      for column in lower...upper {
+        current[column] = min(
+          previous[column] + 1,
+          current[column - 1] + 1,
+          previous[column - 1] + (lhs[row - 1] == rhs[column - 1] ? 0 : 1)
         )
-        if lhsIndex > 0, rhsIndex > 0,
-           lhs[lhsIndex] == rhs[rhsIndex - 1], lhs[lhsIndex - 1] == rhs[rhsIndex] {
-          distances[lhsIndex + 1][rhsIndex + 1] = min(
-            distances[lhsIndex + 1][rhsIndex + 1],
-            distances[lhsIndex - 1][rhsIndex - 1] + 1
-          )
+        if row > 1, column > 1,
+           lhs[row - 1] == rhs[column - 2], lhs[row - 2] == rhs[column - 1] {
+          current[column] = min(current[column], previousPrevious[column - 2] + 1)
         }
       }
+      if (current.min() ?? unmatched) > maximumDistance { return unmatched }
+      previousPrevious = previous
+      previous = current
     }
-    return distances[lhs.count][rhs.count]
+    return previous[rhs.count]
   }
 
   private static func isSubsequence(_ query: String, of candidate: String) -> Bool {

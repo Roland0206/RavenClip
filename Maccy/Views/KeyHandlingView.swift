@@ -151,7 +151,9 @@ struct KeyHandlingView<Content: View>: View {
           appState.select()
           return .handled
         case .close:
-          appState.popup.close()
+          if !appState.history.cancelSearch() {
+            appState.popup.close()
+          }
           return .handled
         case .togglePreview:
           appState.preview.togglePreview()

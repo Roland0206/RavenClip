@@ -26,12 +26,15 @@ struct ArchiveModeView: View {
     }
     .background(Color(nsColor: .windowBackgroundColor))
     .frame(minWidth: 820, minHeight: 540)
-    .task {
-      await viewModel.loadFirstPage()
+    .onKeyPress(.escape) {
+      viewModel.cancelSearch() ? .handled : .ignored
     }
     .task(id: viewModel.query) {
-      try? await Task.sleep(for: .milliseconds(250))
-      guard !Task.isCancelled else { return }
+      let revision = viewModel.searchRevision
+      if viewModel.isSearching {
+        try? await Task.sleep(for: .milliseconds(250))
+      }
+      guard !Task.isCancelled, viewModel.searchRevision == revision else { return }
       await viewModel.loadFirstPage()
     }
     .task(id: viewModel.selectedRowID) {
@@ -65,6 +68,14 @@ private struct ArchiveModeToolbarView: View {
         TextField("Search archive", text: $viewModel.query)
           .textFieldStyle(.plain)
           .disableAutocorrection(true)
+          .onKeyPress(.downArrow) {
+            viewModel.moveSelection(by: 1)
+            return .handled
+          }
+          .onKeyPress(.upArrow) {
+            viewModel.moveSelection(by: -1)
+            return .handled
+          }
         if !viewModel.query.isEmpty {
           Button {
             viewModel.query = ""

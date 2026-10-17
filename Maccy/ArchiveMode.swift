@@ -41,10 +41,14 @@ final class ArchiveModeViewModel {
 
   var query = "" {
     didSet {
+      cancelSearch()
+      searchRevision = UUID()
+      nextSearchOffset = nil
       setSearchStatus(isSearching ? .searching : .idle)
     }
   }
   var searchStatus: SearchStatus = .idle
+  private(set) var searchRevision = UUID()
   var rows: [PopupHistoryRow] = []
   var selectedRowID: String? {
     didSet {
@@ -71,7 +75,7 @@ final class ArchiveModeViewModel {
   }
 
   var canActOnSelection: Bool {
-    selectedRow != nil && state != .loading && !isLoadingPreview
+    selectedRow != nil && !isLoadingPreview
   }
 
   var isSearching: Bool {
@@ -96,6 +100,8 @@ final class ArchiveModeViewModel {
   @ObservationIgnored private var nextSearchOffset: Int?
   @ObservationIgnored private var selectedPreviewRowID: String?
   @ObservationIgnored private var searchStatusResetTask: Task<Void, Never>?
+  @ObservationIgnored private var pageLoadTask: Task<Void, Never>?
+  @ObservationIgnored private var pageLoadID = UUID()
 
   init(
     store: (any ArchiveBrowsingStore)? = ArchiveDatabaseBootstrap.archiveBrowsingStoreIfEnabled(),
@@ -105,7 +111,54 @@ final class ArchiveModeViewModel {
     self.pageSize = pageSize
   }
 
+}
+
+extension ArchiveModeViewModel {
   func loadFirstPage() async {
+    await loadPage(isNextPage: false)
+  }
+
+  func loadNextPage() async {
+    guard hasMore, !isLoadingNextPage, state != .loading else { return }
+    await loadPage(isNextPage: true)
+  }
+
+  @discardableResult
+  func cancelSearch() -> Bool {
+    guard searchStatus == .searching || state == .loading || isLoadingNextPage else { return false }
+    pageLoadTask?.cancel()
+    pageLoadTask = nil
+    pageLoadID = UUID()
+    searchRevision = UUID()
+    isLoadingNextPage = false
+    state = rows.isEmpty ? .idle : .loaded
+    setSearchStatus(.idle)
+    return true
+  }
+
+  func moveSelection(by offset: Int) {
+    guard !rows.isEmpty else { return }
+    let index = rows.firstIndex { $0.id == selectedRowID } ?? (offset > 0 ? -1 : rows.count)
+    selectedRowID = rows[min(max(index + offset, 0), rows.count - 1)].id
+  }
+
+  private func loadPage(isNextPage: Bool) async {
+    guard !Task.isCancelled else { return }
+    pageLoadTask?.cancel()
+    let loadID = UUID()
+    pageLoadID = loadID
+    let task = Task { await performPageLoad(isNextPage: isNextPage, loadID: loadID) }
+    pageLoadTask = task
+    await withTaskCancellationHandler {
+      await task.value
+    } onCancel: {
+      task.cancel()
+    }
+    if pageLoadID == loadID { pageLoadTask = nil }
+  }
+
+  private func performPageLoad(isNextPage: Bool, loadID: UUID) async {
+    guard !Task.isCancelled else { return }
     let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
     guard let store else {
       rows = []
@@ -118,51 +171,25 @@ final class ArchiveModeViewModel {
       return
     }
 
-    state = .loading
-    setSearchStatus(trimmedQuery.isEmpty ? .idle : .searching)
-    selectedRowID = nil
-    selectedItem = nil
-    selectedPreviewRowID = nil
-
-    do {
-      if trimmedQuery.isEmpty {
-        try loadInitialRecentPage(store: store)
-      } else {
-        try await loadInitialSearchPage(query: trimmedQuery, store: store)
-      }
-      selectFirstRowIfNeeded()
-      state = rows.isEmpty ? .empty : .loaded
-      setSearchStatus(trimmedQuery.isEmpty ? .idle : .succeeded)
-    } catch is CancellationError {
-      return
-    } catch {
-      guard query.trimmingCharacters(in: .whitespacesAndNewlines) == trimmedQuery else { return }
-      state = .failed(error.localizedDescription)
-      setSearchStatus(trimmedQuery.isEmpty ? .idle : .failed)
+    if isNextPage {
+      isLoadingNextPage = true
+    } else {
+      state = .loading
     }
-  }
-
-  func loadNextPage() async {
-    guard let store, hasMore, !isLoadingNextPage else { return }
-
-    let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
-    isLoadingNextPage = true
     setSearchStatus(trimmedQuery.isEmpty ? .idle : .searching)
-    defer { isLoadingNextPage = false }
+    defer {
+      if pageLoadID == loadID { isLoadingNextPage = false }
+    }
 
     do {
-      if trimmedQuery.isEmpty {
-        try loadNextRecentPage(store: store)
-      } else {
-        try await loadNextSearchPage(query: trimmedQuery, store: store)
-      }
+      try await fetchPage(query: trimmedQuery, isNextPage: isNextPage, store: store)
+      try Task.checkCancellation()
+      guard pageLoadID == loadID else { return }
       selectFirstRowIfNeeded()
       state = rows.isEmpty ? .empty : .loaded
       setSearchStatus(trimmedQuery.isEmpty ? .idle : .succeeded)
-    } catch is CancellationError {
-      return
     } catch {
-      guard query.trimmingCharacters(in: .whitespacesAndNewlines) == trimmedQuery else { return }
+      guard !Task.isCancelled, pageLoadID == loadID else { return }
       state = .failed(error.localizedDescription)
       setSearchStatus(trimmedQuery.isEmpty ? .idle : .failed)
     }
@@ -234,6 +261,19 @@ final class ArchiveModeViewModel {
       }
       guard !Task.isCancelled, self?.searchStatus == .succeeded else { return }
       self?.searchStatus = .idle
+    }
+  }
+
+  private func fetchPage(query: String, isNextPage: Bool, store: any ArchiveBrowsingStore) async throws {
+    switch (query.isEmpty, isNextPage) {
+    case (true, false):
+      try loadInitialRecentPage(store: store)
+    case (true, true):
+      try loadNextRecentPage(store: store)
+    case (false, false):
+      try await loadInitialSearchPage(query: query, store: store)
+    case (false, true):
+      try await loadNextSearchPage(query: query, store: store)
     }
   }
 

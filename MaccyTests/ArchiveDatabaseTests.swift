@@ -241,6 +241,35 @@ final class ArchiveDatabaseTests: XCTestCase {
   }
 
   @MainActor
+  func testSearchBatchMaterializesPayloadsAndSkipsMissingFiles() async throws {
+    let payloadStore = ArchivePayloadStore(rootDirectory: tempDirectory.appending(path: "Payloads"))
+    let database = try ArchiveDatabase.open(
+      at: tempDirectory.appending(path: "Archive.sqlite"), payloadStore: payloadStore, inlinePayloadThresholdBytes: 4
+    )
+    _ = try database.importLegacyHistoryItems([
+      historyItem(title: "Archive Inline", text: "ok", lastCopiedAt: 1),
+      historyItem(title: "Archive External", text: "external text", lastCopiedAt: 2),
+      historyItem(title: "Archive Missing", text: "missing text", lastCopiedAt: 3)
+    ])
+    let snapshot = try database.archiveSnapshot()
+    let missing = try XCTUnwrap(snapshot.items.first { $0.title == "Archive Missing" })
+    let path = try XCTUnwrap(missing.representations.first?.relativePath)
+    try FileManager.default.removeItem(at: payloadStore.fileURL(forRelativePath: path))
+    let store = ArchivePopupHistoryStore(database: database)
+    let page = try await store.search(ArchiveSearchRequest(query: "archive", mode: .exact, limit: 10))
+
+    let results = try await store.materializeSearchRows(page.rows)
+
+    let healthyRows = page.rows.filter { $0.title != "Archive Missing" }
+    XCTAssertEqual(results.map { $0.1.title }, healthyRows.map(\.title))
+    XCTAssertEqual(
+      Dictionary(uniqueKeysWithValues: results.map { ($0.1.title, $0.1.text) }),
+      ["Archive External": "external text", "Archive Inline": "ok"]
+    )
+    XCTAssertEqual(results.map { $0.0.id }, healthyRows.map(\.id))
+  }
+
+  @MainActor
   func testMissingExternalPayloadFileThrowsExplicitError() throws {
     let payloadStore = ArchivePayloadStore(rootDirectory: tempDirectory.appending(path: "Payloads"))
     let database = try ArchiveDatabase.open(
@@ -753,6 +782,73 @@ final class ArchiveDatabaseTests: XCTestCase {
     XCTAssertEqual(itemTitles(regexPage.items), ["Regex Match Target"])
     XCTAssertEqual(boundedRegexPage.items, [])
     XCTAssertEqual(invalidRegexPage.items, [])
+  }
+
+  @MainActor
+  func testAsyncArchiveSearchMatchesSynchronousSearchAcrossModes() async throws {
+    let database = try ArchiveDatabase.open(at: tempDirectory.appending(path: "Archive.sqlite"))
+    _ = try database.importLegacyHistoryItems([
+      historyItem(title: "Alpha Archive", text: "common token", lastCopiedAt: 100),
+      historyItem(title: "Beta Archive", text: "common token", lastCopiedAt: 200),
+      historyItem(title: "Gamma Archive", text: "common token", lastCopiedAt: 300)
+    ])
+    let store = ArchivePopupHistoryStore(database: database)
+    for mode: ArchiveSearchMode in [.exact, .prefix, .fuzzy, .regexp, .mixed] {
+      let request = ArchiveSearchRequest(query: "archive", mode: mode, limit: 2)
+      let expected = try database.search(request)
+      let page = try await store.search(request)
+      XCTAssertEqual(page.rows.map(\.title), itemTitles(expected.items))
+      XCTAssertEqual(page.nextOffset, expected.nextOffset)
+    }
+  }
+
+  @MainActor
+  func testAsyncArchiveSearchCancellationDoesNotBreakSubsequentReads() async throws {
+    let database = try ArchiveDatabase.open(at: tempDirectory.appending(path: "Archive.sqlite"))
+    _ = try database.importLegacyHistoryItems([
+      historyItem(title: "Archive", text: "synthetic text", lastCopiedAt: 100)
+    ])
+    let store = ArchivePopupHistoryStore(database: database)
+    let request = ArchiveSearchRequest(query: "archive", mode: .mixed, limit: 2)
+    let task = Task { try await store.search(request) }
+    task.cancel()
+    do {
+      _ = try await task.value
+      XCTFail("Cancelled search must not return results")
+    } catch is CancellationError {
+      // Expected: cancellation must not affect the shared database pool.
+    }
+    let page = try await store.search(request)
+    XCTAssertEqual(page.rows.map(\.title), ["Archive"])
+  }
+
+  @MainActor
+  func testAsyncFuzzySearchAllowsUIWorkAndCancelsInFlight() async throws {
+    let database = try ArchiveDatabase.open(at: tempDirectory.appending(path: "Archive.sqlite"))
+    let text = Array(repeating: "abcdefghijklmnopqrstuvwxyz0123456789", count: 150).joined(separator: " ")
+    _ = try database.importLegacyHistoryItems((0..<300).map { index in
+      historyItem(title: "Candidate \(index)", text: text, lastCopiedAt: TimeInterval(index))
+    })
+    let store = ArchivePopupHistoryStore(database: database)
+    var finished = false
+    let task = Task {
+      defer { finished = true }
+      return try await store.search(ArchiveSearchRequest(
+        query: "abcdefghijklmnopqrstuvwxzy0123456789", mode: .fuzzy, limit: 10
+      ))
+    }
+    try await Task.sleep(for: .milliseconds(20))
+    XCTAssertFalse(finished, "UI actor must run while fuzzy search is still processing")
+    let start = ContinuousClock.now
+    task.cancel()
+    do {
+      _ = try await task.value
+      XCTFail("In-flight search must stop after cancellation")
+    } catch is CancellationError {
+      XCTAssertLessThan(start.duration(to: .now), .seconds(1))
+    }
+    let page = try await store.search(ArchiveSearchRequest(query: "Candidate", mode: .exact, limit: 2))
+    XCTAssertEqual(page.rows.count, 2)
   }
 
   @MainActor

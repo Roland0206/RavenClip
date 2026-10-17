@@ -79,6 +79,46 @@ final class ArchiveModeTests: XCTestCase {
     XCTAssertEqual(viewModel.searchStatus, .succeeded)
   }
 
+  func testPendingSearchKeepsSelectionAndCanBeCancelledWithoutLosingRows() async {
+    let store = DelayedSearchArchiveBrowsingStore()
+    let viewModel = ArchiveModeViewModel(store: store, pageSize: 2)
+    let previousRows = [row("one"), row("two")]
+    viewModel.rows = previousRows
+    viewModel.selectedRowID = previousRows[0].id
+    viewModel.state = .loaded
+    viewModel.query = "pending"
+    let revision = viewModel.searchRevision
+    let task = Task { await viewModel.loadFirstPage() }
+    await store.waitForSearch(query: "pending")
+
+    XCTAssertEqual(viewModel.selectedRowID, previousRows[0].id)
+    XCTAssertTrue(viewModel.canActOnSelection)
+    viewModel.moveSelection(by: 1)
+    XCTAssertEqual(viewModel.selectedRowID, previousRows[1].id)
+    XCTAssertTrue(viewModel.cancelSearch())
+    XCTAssertNotEqual(viewModel.searchRevision, revision)
+    XCTAssertEqual(viewModel.query, "pending")
+    XCTAssertEqual(viewModel.state, .loaded)
+    XCTAssertEqual(viewModel.searchStatus, .idle)
+
+    store.finishSearch(query: "pending", rows: [row("stale result")])
+    await task.value
+    XCTAssertEqual(viewModel.rows, previousRows)
+    XCTAssertEqual(viewModel.selectedRowID, previousRows[1].id)
+    XCTAssertEqual(viewModel.searchStatus, .idle)
+    XCTAssertFalse(viewModel.cancelSearch())
+  }
+
+  func testCancelSearchInvalidatesDebouncedRequest() {
+    let viewModel = ArchiveModeViewModel(store: FakeArchiveBrowsingStore(initialRows: []))
+    viewModel.query = "pending"
+    let revision = viewModel.searchRevision
+
+    XCTAssertTrue(viewModel.cancelSearch())
+    XCTAssertNotEqual(viewModel.searchRevision, revision)
+    XCTAssertEqual(viewModel.searchStatus, .idle)
+  }
+
   func testPreviewMaterializesOnlyAfterSelectionLoads() async {
     let store = FakeArchiveBrowsingStore(initialRows: [row("lazy")])
     let viewModel = ArchiveModeViewModel(store: store, pageSize: 10)

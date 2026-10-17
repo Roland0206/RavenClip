@@ -662,6 +662,16 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
     return nil
   }
 
+  @discardableResult
+  func cancelSearch() -> Bool {
+    guard searchStatus == .searching else { return false }
+    throttler.cancel()
+    searchTask?.cancel()
+    searchTask = nil
+    setSearchStatus(.idle)
+    return true
+  }
+
   private func startSearch(query: String) {
     searchTask?.cancel()
     searchTask = Task { [self] in
@@ -669,6 +679,7 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
     }
   }
 
+  @MainActor
   private func runSearch(query: String) async {
     guard !Task.isCancelled else { return }
 
@@ -679,7 +690,9 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
     }
 
     guard let archiveSearchStore = popupHistoryStore as? any ArchiveSearchHistoryStore else {
-      updateItems(search.search(string: query, within: all), query: query)
+      let results = search.search(string: query, within: all)
+      guard !Task.isCancelled, searchQuery == query else { return }
+      updateItems(results, query: query)
       finishSearch(query: query)
       return
     }
@@ -692,14 +705,10 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
       ))
       guard !Task.isCancelled, searchQuery == query else { return }
 
-      let results = await materialize(page.rows)
+      let results = try await archiveSearchStore.materializeSearchRows(page.rows)
+      let decorators = try await decorateSearchResults(results, query: query)
       guard !Task.isCancelled, searchQuery == query else { return }
-
-      items = results.map { item in
-        let decorator = HistoryItemDecorator(item)
-        decorator.highlight(query, [])
-        return decorator
-      }
+      items = decorators
       updateUnpinnedShortcuts()
       finishSearch(query: query)
     } catch is CancellationError {
@@ -709,6 +718,23 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
       setSearchStatus(.failed)
       logger.error("Failed to search archive history: \(error.localizedDescription)")
     }
+  }
+
+  @MainActor
+  private func decorateSearchResults(
+    _ results: [(PopupHistoryRow, HistoryItem)], query: String
+  ) async throws -> [HistoryItemDecorator] {
+    var decorators: [HistoryItemDecorator] = []
+    for (row, item) in results {
+      try Task.checkCancellation()
+      guard searchQuery == query else { throw CancellationError() }
+      popupRowsByMaterializedItemID[ObjectIdentifier(item)] = row
+      let decorator = HistoryItemDecorator(item)
+      decorator.highlight(query, [])
+      decorators.append(decorator)
+      await Task.yield()
+    }
+    return decorators
   }
 
   private var archiveSearchMode: ArchiveSearchMode {

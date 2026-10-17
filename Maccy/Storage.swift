@@ -154,8 +154,21 @@ protocol PopupHistoryStore {
 }
 
 @MainActor
-protocol ArchiveSearchHistoryStore {
+protocol ArchiveSearchHistoryStore: PopupHistoryStore {
   func search(_ request: ArchiveSearchRequest) async throws -> PopupHistorySearchPage
+  func materializeSearchRows(_ rows: [PopupHistoryRow]) async throws -> [(PopupHistoryRow, HistoryItem)]
+}
+
+extension ArchiveSearchHistoryStore {
+  func materializeSearchRows(_ rows: [PopupHistoryRow]) async throws -> [(PopupHistoryRow, HistoryItem)] {
+    var results: [(PopupHistoryRow, HistoryItem)] = []
+    for row in rows {
+      try Task.checkCancellation()
+      if let item = try? materialize(row) { results.append((row, item)) }
+      await Task.yield()
+    }
+    return results
+  }
 }
 
 @MainActor
@@ -293,13 +306,33 @@ struct ArchivePopupHistoryStore: PopupHistoryStore, ArchiveSearchHistoryStore, P
   @MainActor
   func search(_ request: ArchiveSearchRequest) async throws -> PopupHistorySearchPage {
     try Task.checkCancellation()
-    let page = try database.search(request)
+    let page = try await database.searchAsync(request)
     try Task.checkCancellation()
 
     return PopupHistorySearchPage(
       rows: page.items.map { PopupHistoryRow(archiveItem: $0) },
       nextOffset: page.nextOffset
     )
+  }
+
+  @MainActor
+  func materializeSearchRows(_ rows: [PopupHistoryRow]) async throws -> [(PopupHistoryRow, HistoryItem)] {
+    let ids = rows.compactMap { row -> Int64? in
+      guard case let .archive(id) = row.source else { return nil }
+      return id
+    }
+    let snapshots = try await database.searchResultItems(ids: ids)
+    let byID = Dictionary(uniqueKeysWithValues: snapshots.map { ($0.id, $0) })
+    var results: [(PopupHistoryRow, HistoryItem)] = []
+    for row in rows {
+      try Task.checkCancellation()
+      if case let .archive(id) = row.source, let snapshot = byID[id],
+         let item = PopupHistoryRow(archiveItem: snapshot).materializeArchiveItem() {
+        results.append((row, item))
+      }
+      await Task.yield()
+    }
+    return results
   }
 
   @MainActor
