@@ -72,6 +72,27 @@ enum ArchiveSearchMode: Equatable, Sendable {
   case mixed
 }
 
+private struct ArchiveFuzzyRank: Comparable {
+  let tier: Int
+  let typoCost: Double
+  let proximity: Int
+  let fieldPriority: Int
+
+  static func < (lhs: Self, rhs: Self) -> Bool {
+    (lhs.tier, lhs.typoCost, lhs.proximity, lhs.fieldPriority) <
+      (rhs.tier, rhs.typoCost, rhs.proximity, rhs.fieldPriority)
+  }
+}
+
+private struct ArchiveFuzzyTokenMatch: Comparable {
+  let tier: Int
+  let typoCost: Double
+
+  static func < (lhs: Self, rhs: Self) -> Bool {
+    (lhs.tier, lhs.typoCost) < (rhs.tier, rhs.typoCost)
+  }
+}
+
 struct ArchiveSearchRequest: Equatable, Sendable {
   let query: String
   let mode: ArchiveSearchMode
@@ -1475,7 +1496,18 @@ final class ArchiveDatabase {
     }
 
     let matchQuery = Self.fuzzyFTSQuery(for: request.query)
-    var candidates = try fuzzySearchCandidates(matching: matchQuery, limit: candidateLimit, database: database)
+    var candidates: [ArchiveItemSnapshot] = []
+    if let prefixQuery = Self.ftsQuery(for: request.query, prefix: true) {
+      candidates = try Self.fetchArchiveItemSummaries(
+        database, sql: Self.fuzzyPrefixCandidateItemsSQL, arguments: [prefixQuery, candidateLimit, 0]
+      )
+    }
+    if candidates.count < candidateLimit {
+      try checkCancellation()
+      let indexedIDs = Set(candidates.map(\.id))
+      let extra = try fuzzySearchCandidates(matching: matchQuery, limit: candidateLimit, database: database)
+      candidates += extra.filter { !indexedIDs.contains($0.id) }.prefix(candidateLimit - candidates.count)
+    }
     var rankedMatches = try Self.rankFuzzyMatches(
       query: request.query, candidates: candidates, checkCancellation: checkCancellation
     )
@@ -1708,7 +1740,7 @@ final class ArchiveDatabase {
     guard !tokens.isEmpty else { return nil }
 
     if prefix {
-      return tokens.map { "\($0)*" }.joined(separator: " ")
+      return tokens.map { "\(quotedFTSToken($0))*" }.joined(separator: " ")
     }
 
     return tokens.map(quotedFTSToken).joined(separator: " ")
@@ -1780,12 +1812,14 @@ final class ArchiveDatabase {
     query: String,
     candidates: [ArchiveItemSnapshot],
     checkCancellation: () throws -> Void
-  ) throws -> [(item: ArchiveItemSnapshot, score: Double)] {
+  ) throws -> [(item: ArchiveItemSnapshot, score: ArchiveFuzzyRank)] {
     let queryTokens = searchTokens(in: normalizedFuzzyText(query))
     guard !queryTokens.isEmpty else { return [] }
-    return try candidates.compactMap { item -> (item: ArchiveItemSnapshot, score: Double)? in
+    return try candidates.compactMap { item -> (item: ArchiveItemSnapshot, score: ArchiveFuzzyRank)? in
       try checkCancellation()
-      guard let score = fuzzySearchScore(queryTokens: queryTokens, item: item) else { return nil }
+      guard let score = try fuzzySearchScore(
+        queryTokens: queryTokens, item: item, checkCancellation: checkCancellation
+      ) else { return nil }
       return (item, score)
     }.sorted {
       if $0.score != $1.score { return $0.score < $1.score }
@@ -1794,52 +1828,124 @@ final class ArchiveDatabase {
     }
   }
 
-  private static func fuzzySearchScore(queryTokens: [String], item: ArchiveItemSnapshot) -> Double? {
-    // Bound each field before concatenation: clipboard payloads can contain millions of characters.
-    let searchText = [item.title, item.searchTitle, item.searchText]
-      .compactMap { $0 }
-      .map { String($0.prefix(fuzzySearchLimit)) }
-      .joined(separator: " ")
-      .prefix(fuzzySearchLimit)
-    let itemTokens = searchTokens(in: normalizedFuzzyText(String(searchText)))
-    guard !itemTokens.isEmpty else { return nil }
-
-    if queryTokens.count == 1, itemTokens.count > 1 {
-      let initials = String(itemTokens.compactMap(\.first))
-      if isSubsequence(queryTokens[0], of: initials) { return 0.1 }
-    }
-
+  private static func fuzzySearchScore(
+    queryTokens: [String], item: ArchiveItemSnapshot, checkCancellation: () throws -> Void
+  ) throws -> ArchiveFuzzyRank? {
+    // Score fields separately: body matches must not inherit title priority or
+    // form a false phrase across the title/body boundary. Exact/prefix candidates
+    // provide query-centred body excerpts, including matches deep in long clips.
+    let fields = [(item.title, 0), (item.searchTitle, 0), (item.searchText, 1)]
     var seen = Set<String>()
-    let uniqueTokens = itemTokens.filter { seen.insert($0).inserted }
-    var totalScore = 0.0
-    for queryToken in queryTokens {
-      var bestScore: Double?
-      for candidate in uniqueTokens {
-        guard let score = fuzzyTokenScore(query: queryToken, candidate: candidate) else { continue }
-        bestScore = min(bestScore ?? score, score)
-        if score == 0 { break }
+    var tokenFields: [[String]] = []
+    var ranks: [ArchiveFuzzyRank] = []
+    for (text, priority) in fields {
+      guard let text else { continue }
+      let bounded = normalizedFuzzyText(String(text.prefix(fuzzySearchLimit)))
+      guard seen.insert(bounded).inserted else { continue }
+      let tokens = searchTokens(in: bounded)
+      tokenFields.append(tokens)
+      if let rank = try fuzzyFieldRank(
+        queryTokens, tokens: tokens, priority: priority, checkCancellation: checkCancellation
+      ) {
+        ranks.append(rank)
       }
-      guard let bestScore else { return nil }
-      totalScore += bestScore
     }
-    return totalScore / Double(queryTokens.count)
+    if let best = ranks.min(), best.tier <= 1 { return best }
+    if queryTokens.count > 1, tokenFields.count > 1 {
+      let combined = tokenFields.enumerated().flatMap { index, tokens in
+        index == 0 ? tokens : ["\u{0000}"] + tokens
+      }
+      if let rank = try fuzzyFieldRank(
+        queryTokens, tokens: combined, priority: 2, checkCancellation: checkCancellation
+      ) {
+        ranks.append(rank)
+      }
+    }
+    return ranks.min()
   }
 
-  private static func fuzzyTokenScore(query: String, candidate: String) -> Double? {
-    if query == candidate { return 0 }
-    if candidate.hasPrefix(query) { return 0.02 }
-    if candidate.contains(query) { return 0.05 }
-
-    let maximumDistance = max(1, query.count / 3)
-    guard abs(query.count - candidate.count) <= maximumDistance else {
-      return isSubsequence(query, of: candidate) ? 0.4 : nil
+  private static func fuzzyFieldRank(
+    _ query: [String], tokens: [String], priority: Int, checkCancellation: () throws -> Void
+  ) throws -> ArchiveFuzzyRank? {
+    guard !tokens.isEmpty else { return nil }
+    let positions = Dictionary(grouping: tokens.indices, by: { tokens[$0] })
+    var terms: [(match: ArchiveFuzzyTokenMatch, positions: [Int])] = []
+    for queryToken in query {
+      try checkCancellation()
+      if let exactPositions = positions[queryToken] {
+        terms.append((ArchiveFuzzyTokenMatch(tier: 0, typoCost: 0), exactPositions))
+        continue
+      }
+      var best: ArchiveFuzzyTokenMatch?
+      var matchedPositions: [Int] = []
+      for (candidate, indices) in positions {
+        guard let match = fuzzyTokenMatch(query: queryToken, candidate: candidate) else { continue }
+        if best.map({ match < $0 }) ?? true {
+          best = match
+          matchedPositions = indices
+        } else if match == best {
+          matchedPositions += indices
+        }
+      }
+      guard let best else {
+        return initialsRank(query: query, tokens: tokens, priority: priority)
+      }
+      terms.append((best, matchedPositions.sorted()))
     }
+    let gap = orderedFuzzyGap(terms.map(\.positions)) ?? (tokens.count + query.count)
+    let tier = terms.map(\.match.tier).max() ?? 0
+    let rank = ArchiveFuzzyRank(
+      tier: tier == 0 ? (gap == 0 ? 0 : 1) : tier,
+      typoCost: terms.map(\.match.typoCost).reduce(0, +) / Double(query.count),
+      proximity: gap,
+      fieldPriority: priority
+    )
+    guard rank.tier > 4 else { return rank }
+    return min(rank, initialsRank(query: query, tokens: tokens, priority: priority) ?? rank)
+  }
 
-    let distance = damerauLevenshteinDistance(query, candidate, maximumDistance: maximumDistance)
-    if distance <= maximumDistance {
-      return Double(distance) / Double(max(query.count, candidate.count))
+  private static func initialsRank(query: [String], tokens: [String], priority: Int) -> ArchiveFuzzyRank? {
+    guard query.count == 1, query[0].count >= 2, tokens.count > 1 else { return nil }
+    let initials = String(tokens.filter { $0 != "\u{0000}" }.compactMap(\.first))
+    guard isSubsequence(query[0], of: initials) else { return nil }
+    return ArchiveFuzzyRank(tier: 5, typoCost: 0, proximity: 0, fieldPriority: priority)
+  }
+
+  private static func orderedFuzzyGap(_ positions: [[Int]]) -> Int? {
+    guard var starts = positions.last else { return nil }
+    var ends = starts
+    for preceding in positions.dropLast().reversed() {
+      var nextStarts: [Int] = []
+      var nextEnds: [Int] = []
+      var nextIndex = 0
+      for position in preceding {
+        while nextIndex < starts.count && starts[nextIndex] <= position { nextIndex += 1 }
+        guard nextIndex < starts.count else { break }
+        nextStarts.append(position)
+        nextEnds.append(ends[nextIndex])
+      }
+      starts = nextStarts
+      ends = nextEnds
     }
-    return isSubsequence(query, of: candidate) ? 0.4 : nil
+    return zip(starts, ends).map { $1 - $0 + 1 - positions.count }.min()
+  }
+
+  private static func fuzzyTokenMatch(query: String, candidate: String) -> ArchiveFuzzyTokenMatch? {
+    if query == candidate { return ArchiveFuzzyTokenMatch(tier: 0, typoCost: 0) }
+    if candidate.hasPrefix(query) { return ArchiveFuzzyTokenMatch(tier: 2, typoCost: 0) }
+    if candidate.contains(query) { return ArchiveFuzzyTokenMatch(tier: 3, typoCost: 0) }
+
+    let maximumDistance = query.count >= 8 ? 2 : (query.count >= 4 ? 1 : 0)
+    if maximumDistance > 0, abs(query.count - candidate.count) <= maximumDistance {
+      let distance = damerauLevenshteinDistance(query, candidate, maximumDistance: maximumDistance)
+      if distance <= maximumDistance {
+        return ArchiveFuzzyTokenMatch(
+          tier: 4, typoCost: Double(distance) / Double(max(query.count, candidate.count))
+        )
+      }
+    }
+    guard query.count >= 3, isSubsequence(query, of: candidate) else { return nil }
+    return ArchiveFuzzyTokenMatch(tier: 6, typoCost: 0)
   }
 
   private static func damerauLevenshteinDistance(
@@ -3125,12 +3231,21 @@ private extension ArchiveDatabase {
     LIMIT ? OFFSET ?
     """
 
+  // Read bounded, query-centred excerpts for scoring, not the beginning of a
+  // multi-megabyte clipboard entry. Selection still loads the original payload.
+  static let fuzzyPrefixCandidateItemsSQL = searchItemsSQL
+    .replacingOccurrences(
+      of: "clipboard_search_documents.text AS search_text",
+      with: "snippet(clipboard_search_docs, 1, '', '', ' … ', 64) AS search_text"
+    )
+    .replacingOccurrences(of: "bm25(clipboard_search_docs)", with: "bm25(clipboard_search_docs, 5.0, 1.0)")
+
   static let fuzzySearchCandidateItemsSQL = """
     \(archiveItemSelectSQL)
     JOIN clipboard_search_trigrams ON clipboard_search_trigrams.rowid = clipboard_items.id
     WHERE clipboard_search_trigrams MATCH ?
       AND clipboard_items.deleted_at IS NULL
-    ORDER BY bm25(clipboard_search_trigrams), clipboard_items.last_seen_at DESC, clipboard_items.id DESC
+    ORDER BY bm25(clipboard_search_trigrams, 5.0, 1.0), clipboard_items.last_seen_at DESC, clipboard_items.id DESC
     LIMIT ?
     """
 

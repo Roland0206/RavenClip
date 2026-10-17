@@ -870,7 +870,8 @@ final class ArchiveDatabaseTests: XCTestCase {
     let diacriticPage = try database.search(ArchiveSearchRequest(query: "resume", mode: .fuzzy, limit: 10))
     let rankedPage = try database.search(ArchiveSearchRequest(query: "search", mode: .fuzzy, limit: 10))
 
-    XCTAssertEqual(itemTitles(transposedPage.items), ["Search Guide", "Searxh Guide"])
+    // Six-character terms allow one typo, not the two needed for "Searxh".
+    XCTAssertEqual(itemTitles(transposedPage.items), ["Search Guide"])
     XCTAssertEqual(itemTitles(partialPage.items), ["Archive Notes", "Search Guide"])
     XCTAssertEqual(itemTitles(diacriticPage.items), ["Résumé Draft"])
     XCTAssertEqual(itemTitles(rankedPage.items), ["Search Guide", "Searxh Guide"])
@@ -1710,5 +1711,152 @@ private final class RecordingLegacyHistoryStore: LegacyHistoryStore {
 
   func countContents() throws -> Int {
     items.reduce(0) { $0 + $1.contents.count }
+  }
+}
+
+@MainActor
+final class ArchiveSearchRankingTests: XCTestCase {
+  // Compact table rows keep ranking fixtures readable.
+  private typealias Fixture = (title: String, text: String, copied: TimeInterval) // swiftlint:disable:this large_tuple
+  private var directory: URL!
+
+  override func setUpWithError() throws {
+    directory = FileManager.default.temporaryDirectory.appending(path: "MaccyRanking-\(UUID())")
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+  }
+
+  override func tearDownWithError() throws {
+    try FileManager.default.removeItem(at: directory)
+  }
+
+  func testExactWordsBeatPrefixesAndInitialsWithoutShortQueryTypos() throws {
+    let database = try makeDatabase([
+      ("cat alpha tiger", "first payload", 1),
+      ("catalog", "second payload", 100),
+      ("cut", "third payload", 200),
+      ("clipboard app tool", "fourth payload", 300)
+    ])
+
+    let results = try search("cat", in: database)
+
+    XCTAssertEqual(Array(results.prefix(2)), ["cat alpha tiger", "catalog"])
+    XCTAssertFalse(results.contains("cut"))
+  }
+
+  func testTypoThresholdsDependOnQueryWordLength() throws {
+    let database = try makeDatabase([
+      ("abxd", "one typo", 1),
+      ("abxdxfg", "two typos in seven characters", 2),
+      ("abxdxfgh", "two typos in eight characters", 3)
+    ])
+
+    XCTAssertTrue(try search("abcd", in: database).contains("abxd"))
+    XCTAssertFalse(try search("abcf", in: database).contains("abxd"))
+    XCTAssertFalse(try search("abcdefg", in: database).contains("abxdxfg"))
+    XCTAssertTrue(try search("abcdefgh", in: database).contains("abxdxfgh"))
+  }
+
+  func testPhraseAndOrderedProximityBeatRecency() throws {
+    let database = try makeDatabase([
+      ("red apple", "one", 1),
+      ("red ripe apple", "two", 100),
+      ("red several unrelated words apple", "three", 200),
+      ("apple red", "four", 300)
+    ])
+
+    XCTAssertEqual(try search("red apple", in: database), [
+      "red apple", "red ripe apple", "red several unrelated words apple", "apple red"
+    ])
+  }
+
+  func testTitleWinsEqualBodyMatchAndRecencyBreaksRemainingTies() throws {
+    let database = try makeDatabase([
+      ("build deploy", "old payload", 1),
+      ("Body match", "build deploy", 100),
+      ("needle", "older payload", 200),
+      ("needle", "newer payload", 300)
+    ])
+    XCTAssertEqual(try search("build deploy", in: database), ["build deploy", "Body match"])
+
+    let page = try database.search(ArchiveSearchRequest(query: "needle", mode: .fuzzy, limit: 10))
+    XCTAssertEqual(page.items.count, 2)
+    XCTAssertGreaterThan(page.items[0].lastSeenAt, page.items[1].lastSeenAt)
+  }
+
+  func testFieldBoundaryDoesNotCreateExactPhrase() throws {
+    let database = try makeDatabase([
+      ("red apple", "unrelated payload", 1),
+      ("red", "apple", 100)
+    ])
+
+    XCTAssertEqual(try search("red apple", in: database), ["red apple", "red"])
+  }
+
+  func testIndexedCandidatesFindOldShortPrefixesAndDeepBodyMatches() throws {
+    var entries: [Fixture] = [
+      ("abacus target", "old payload", 1),
+      ("Deep document", String(repeating: "padding ", count: 2_000) + "deepneedle finaltarget", 2)
+    ]
+    entries += (3...505).map { ("Recent noise \($0)", "unrelated \($0)", TimeInterval($0)) }
+    let database = try makeDatabase(entries)
+
+    XCTAssertEqual(try search("ab", in: database, candidateLimit: 10), ["abacus target"])
+    XCTAssertEqual(try search("deepneedle", in: database, candidateLimit: 10), ["Deep document"])
+  }
+
+  func testPrefixQueryQuotesFTSOperators() throws {
+    let database = try makeDatabase([("OR instruction", "synthetic payload", 1)])
+    XCTAssertEqual(try search("OR", in: database), ["OR instruction"])
+  }
+
+  func testRepresentativeQueriesPlaceKnownItemFirst() throws {
+    let database = try makeDatabase([
+      ("Search Guide", "clipboard instructions", 1),
+      ("Searxh Guide", "newer typo", 100),
+      ("Archive Notes", "archived instructions", 2),
+      ("Résumé Draft", "career document", 3),
+      ("Network Latency Report", "timing analysis", 4),
+      ("Network severe latency", "newer report", 200),
+      ("cat alpha tiger", "exact word example", 5),
+      ("catalog", "newer prefix example", 300)
+    ])
+    let judgments = [
+      ("search", "Search Guide"), ("seacrh", "Search Guide"),
+      ("arch", "Archive Notes"), ("resume", "Résumé Draft"),
+      ("network latency", "Network Latency Report"), ("cat", "cat alpha tiger")
+    ]
+    var reciprocalRanks: [Double] = []
+    for (query, expected) in judgments {
+      let results = try search(query, in: database)
+      XCTAssertEqual(results.first, expected, "Query: \(query)")
+      reciprocalRanks.append(results.firstIndex(of: expected).map { 1 / Double($0 + 1) } ?? 0)
+    }
+    let meanReciprocalRank = reciprocalRanks.reduce(0, +) / Double(judgments.count)
+    XCTAssertEqual(meanReciprocalRank, 1)
+    print("Synthetic known-item ranking: MRR@10=\(meanReciprocalRank), queries=\(judgments.count)")
+  }
+
+  private func makeDatabase(_ entries: [Fixture]) throws -> ArchiveDatabase {
+    let database = try ArchiveDatabase.open(
+      at: directory.appending(path: "Archive.sqlite"),
+      payloadStore: ArchivePayloadStore(rootDirectory: directory.appending(path: "Payloads"))
+    )
+    let items = entries.map { title, text, timestamp in
+      let item = HistoryItem(contents: [
+        HistoryItemContent(type: NSPasteboard.PasteboardType.string.rawValue, value: Data(text.utf8))
+      ])
+      item.title = title
+      item.firstCopiedAt = Date(timeIntervalSince1970: timestamp)
+      item.lastCopiedAt = item.firstCopiedAt
+      return item
+    }
+    _ = try database.importLegacyHistoryItems(items)
+    return database
+  }
+
+  private func search(_ query: String, in database: ArchiveDatabase, candidateLimit: Int = 500) throws -> [String] {
+    try database.search(ArchiveSearchRequest(
+      query: query, mode: .fuzzy, limit: 10, candidateLimit: candidateLimit
+    )).items.compactMap(\.title)
   }
 }
