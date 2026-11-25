@@ -74,7 +74,7 @@ struct HistoryItemView: View {
       selectionAppearance: selectionAppearance,
       trailingAction: inlinePinAction
     ) {
-      Text(verbatim: item.title)
+      Text(verbatim: item.displayTitle)
     }
     .onAppear {
       item.ensureThumbnailImage()

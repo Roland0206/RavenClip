@@ -26,8 +26,8 @@ class AppState: Sendable {
   }
 
   var menuIconText: String {
-    var title = history.unpinnedItems.first?.previewText.shortened(to: 100)
-      .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    var title = history.firstUnpinnedItem?.previewText.shortened(to: 100)
+      .safeLayoutTitle.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     title.unicodeScalars.removeAll(where: CharacterSet.newlines.contains)
     return title.shortened(to: 20)
   }

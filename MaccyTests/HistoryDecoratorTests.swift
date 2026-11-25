@@ -158,6 +158,36 @@ class HistoryItemDecoratorTests: XCTestCase { // swiftlint:disable:this type_bod
     XCTAssertFalse(itemDecorator.isPinned)
   }
 
+  func testObservationDoesNotRetainDecorator() {
+    let item = HistoryItem()
+    weak var weakDecorator: HistoryItemDecorator?
+
+    autoreleasepool {
+      let decorator = HistoryItemDecorator(item)
+      weakDecorator = decorator
+      XCTAssertNotNil(weakDecorator)
+    }
+
+    withExtendedLifetime(item) {
+      XCTAssertNil(weakDecorator)
+    }
+  }
+
+  func testAttachmentPlaceholdersAreRemovedOnlyFromDisplayTitles() {
+    let rawTitle = "日本語\u{FFFC}\u{0301}の\u{FFFC}項目"
+    let decorator = historyItemDecorator(rawTitle)
+    let safeTitle = "日本語\u{0301}の項目"
+    var expected = AttributedString(safeTitle)
+    expected[expected.range(of: "項目")!].font = .bold(.body)()
+
+    decorator.highlight("項目", [])
+
+    XCTAssertEqual(decorator.displayTitle, safeTitle)
+    XCTAssertEqual(decorator.attributedTitle, expected)
+    XCTAssertEqual(decorator.item.title, rawTitle)
+    XCTAssertEqual(decorator.item.previewableText, rawTitle)
+  }
+
   func testHighlightUsesCaseInsensitiveExactQueryInsteadOfFuzzyRanges() {
     let itemDecorator = historyItemDecorator("foo bar baz")
     itemDecorator.highlight("BAR", [

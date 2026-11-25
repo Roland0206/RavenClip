@@ -9,6 +9,12 @@ These changes follow the actual patches in `p0deje/Maccy`, rather than merging u
 - [3c19284](https://github.com/p0deje/Maccy/commit/3c19284adffaba26467df3c87d454132126259fe): pass captured modifier flags through selection and paste-stack APIs. All popup, click, submit, keyboard, and intent callers are updated. In this fork the delayed keyboard-shortcut path also snapshots flags before its delay. The shared helper lives in the existing `ModifierFlags+Description.swift` compilation unit.
 - [0db87c7](https://github.com/p0deje/Maccy/commit/0db87c72fd97f421d807d68e9e5d8fe1bed98620): disable global registration of the preview shortcut, including after shortcut changes; popup-local handling remains.
 
+## Released fixes (2.8.0)
+
+- [b2a7c41](https://github.com/p0deje/Maccy/commit/b2a7c413f): observe pin and title changes without retaining history decorators.
+- [49f28db](https://github.com/p0deje/Maccy/commit/49f28dbb7): stop at the first matching history item for menu-bar text and initial selection instead of filtering all visible items.
+- [39e0ba5](https://github.com/p0deje/Maccy/commit/39e0ba5e8): strip `U+FFFC` from display titles before layout, including highlighted titles, without changing stored titles or clipboard contents.
+
 ## Upstream master enhancements
 
 - [8360935](https://github.com/p0deje/Maccy/commit/8360935b7355c5c70b940e7a4a00327cfc28f7f3): skip image title regeneration when special-symbol display changes, preserving recognized text and avoiding redundant OCR.

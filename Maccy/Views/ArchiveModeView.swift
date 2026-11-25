@@ -203,6 +203,7 @@ private struct ArchiveModeRowView: View {
   let row: PopupHistoryRow
 
   var body: some View {
+    let title = row.title.safeLayoutTitle
     VStack(alignment: .leading, spacing: 7) {
       HStack(spacing: 8) {
         Label(row.isPinned ? "Pinned" : "Recent", systemImage: row.isPinned ? "pin.fill" : "clock")
@@ -210,7 +211,7 @@ private struct ArchiveModeRowView: View {
           .foregroundStyle(row.isPinned ? Color.accentColor : Color.secondary)
           .frame(width: 16)
 
-        Text(row.title.isEmpty ? "Untitled" : row.title)
+        Text(title.isEmpty ? "Untitled" : title)
           .font(.body.weight(.medium))
           .lineLimit(1)
           .truncationMode(.tail)
