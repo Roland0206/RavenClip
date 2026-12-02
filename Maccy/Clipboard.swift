@@ -37,6 +37,7 @@ class Clipboard {
   ]
   private let ignoredTypes = NSPasteboard.PasteboardType.privacyMarkerTypes
   private let unpersistableTypes: Set<NSPasteboard.PasteboardType> = [
+    .source,
     .appleWebArchive,
     .safariWebArchve
   ]
@@ -234,17 +235,23 @@ class Clipboard {
       return
     }
 
-    let sourceAppBundle = sourceApp?.bundleIdentifier
-    if let sourceAppBundle, shouldIgnore(sourceAppBundle) {
-      return
-    }
+    let destination = sourceApp?.bundleIdentifier
+    if let destination, shouldIgnore(destination) { return }
+    if destination == nil && Defaults[.ignoreAllAppsExceptListed] { return }
+
+    let items = pasteboard.pasteboardItems ?? []
+    let hints = items.compactMap(Self.sourceHint)
+    // Hints may veto capture, never authorize it. Check each even if the merged item has no single writer.
+    if hints.contains(where: shouldIgnore) { return }
+    let writer = hints.count == items.count && hints.allSatisfy({ $0 == hints.first }) ? hints.first : nil
+    let isReplay = items.contains { $0.types.contains(.fromMaccy) }
 
     // Some applications (BBEdit, Edge) add 2 items to pasteboard when copying
     // so it's better to merge all data into a single record.
     // - https://github.com/p0deje/Maccy/issues/78
     // - https://github.com/p0deje/Maccy/issues/472
     var contents = [HistoryItemContent]()
-    pasteboard.pasteboardItems?.forEach({ item in
+    items.forEach({ item in
       var types = Set(item.types)
       if types.contains(.string) && isEmptyString(item) && !richText(item) {
         return
@@ -285,7 +292,7 @@ class Clipboard {
       try? History.shared.insertIntoStorage(historyItem)
     }
 
-    historyItem.application = sourceAppBundle
+    historyItem.application = isReplay ? destination : (writer ?? destination)
     historyItem.title = historyItem.generateTitle()
 
     onNewCopyHooks.forEach({ $0(historyItem) })
@@ -321,6 +328,17 @@ class Clipboard {
 
     return types.isDisjoint(with: enabledTypes) ||
       !types.isDisjoint(with: ignoredTypes)
+  }
+
+  private static func sourceHint(_ item: NSPasteboardItem) -> String? {
+    guard item.types.contains(.source), let value = item.string(forType: .source),
+          value.utf8.count <= 255, value.contains(".") else { return nil }
+    let components = value.utf8.split(separator: 46, omittingEmptySubsequences: false)
+    guard components.allSatisfy({ part in
+      !part.isEmpty && part.allSatisfy { (65...90).contains($0) || (97...122).contains($0) ||
+        (48...57).contains($0) || $0 == 45 }
+    }) else { return nil }
+    return value
   }
 
   private func shouldIgnore(_ sourceAppBundle: String) -> Bool {

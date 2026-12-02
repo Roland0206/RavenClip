@@ -1223,14 +1223,15 @@ final class ArchiveDatabaseTests: XCTestCase {
   }
 
   @MainActor
-  func testImportDropsDisabledRepresentationsBeforeArchiving() throws {
-    Defaults[.enabledPasteboardTypes] = [.string]
+  func testImportDropsDisabledRepresentationsAndSourceMetadataBeforeArchiving() throws {
+    Defaults[.enabledPasteboardTypes] = [.string, .source]
     let database = try ArchiveDatabase.open(at: tempDirectory.appending(path: "Archive.sqlite"))
     let item = historyItem(
       title: "Mixed",
       contents: [
         content(.string, Data("kept".utf8)),
         content(.png, Data("image".utf8)),
+        content(.source, Data("ai.buildwithpi.ravenvoice".utf8)),
       ]
     )
 
@@ -1238,7 +1239,7 @@ final class ArchiveDatabaseTests: XCTestCase {
     let archivedItem = try XCTUnwrap(database.archiveSnapshot().items.first)
 
     XCTAssertEqual(report.itemsImported, 1)
-    XCTAssertEqual(report.representationsSeen, 2)
+    XCTAssertEqual(report.representationsSeen, 3)
     XCTAssertEqual(report.representationsImported, 1)
     XCTAssertEqual(archivedItem.representations.map(\.type), [NSPasteboard.PasteboardType.string.rawValue])
     XCTAssertEqual(archivedItem.searchText, "kept")
@@ -1463,6 +1464,43 @@ final class ArchiveDatabaseTests: XCTestCase {
     XCTAssertEqual(reloaded.recentRows.map(\.title), ["Live"])
     XCTAssertEqual(materialized.text, "live text")
     XCTAssertEqual(try database.archiveSnapshot().itemCount, 1)
+  }
+
+  @MainActor
+  func testMarkedDictationCopyArchivesTextOnceWithWriterAttribution() throws {
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    let reader = Clipboard(pasteboard: board, frontmostApplication: { .current })
+    let store = ArchivePopupHistoryStore(database: try ArchiveDatabase.open(at: tempDirectory.appending(path: "Archive.sqlite")))
+    Defaults[.enabledPasteboardTypes] = [.string]
+    Defaults[.ignoredApps] = []
+    Defaults[.ignoreAllAppsExceptListed] = false
+    Defaults[.ignoreRegexp] = []
+    let writer = "ai.buildwithpi.ravenvoice"
+    let text = "Synthetic dictation — Å"
+    reader.onNewCopy { item in
+      do { _ = try store.upsert(item, replacingArchiveItemID: nil) } catch { XCTFail("Archive write: \(error)") }
+    }
+    func publish(marked: Bool) {
+      let item = NSPasteboardItem()
+      item.setString(text, forType: .string)
+      if marked { item.setString(writer, forType: .source) }
+      board.clearContents()
+      XCTAssertTrue(board.writeObjects([item]))
+      reader.checkForChangesInPasteboard()
+    }
+
+    publish(marked: true)
+    let first = try XCTUnwrap(store.loadInitialRows(recentLimit: 5).recentRows.first)
+    let saved = try store.materialize(first)
+    XCTAssertEqual(saved.application, writer)
+    XCTAssertEqual(saved.text, text)
+    XCTAssertEqual(saved.contents.map(\.type), [NSPasteboard.PasteboardType.string.rawValue])
+
+    publish(marked: false)
+    let rows = try store.loadInitialRows(recentLimit: 5).recentRows
+    XCTAssertEqual(rows.map(\.id), [first.id])
+    XCTAssertEqual(rows.first?.numberOfCopies, 2)
   }
 
   @MainActor

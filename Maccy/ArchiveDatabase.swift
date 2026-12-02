@@ -2361,7 +2361,7 @@ final class ArchiveDatabase {
     let enabledTypes = Defaults[.enabledPasteboardTypes]
     return contents.enumerated().compactMap { index, content in
       let type = NSPasteboard.PasteboardType(content.type)
-      guard enabledTypes.contains(type),
+      guard type != .source, enabledTypes.contains(type),
             !content.type.starts(with: dynamicTypePrefix),
             !content.type.starts(with: microsoftSourcePrefix) else {
         return nil

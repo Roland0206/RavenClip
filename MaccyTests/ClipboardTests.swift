@@ -204,6 +204,109 @@ class ClipboardTests: XCTestCase {
     XCTAssertEqual(captured.first?.application, bundleID)
   }
 
+  @MainActor
+  func testWriterHintCannotBypassPrivacyFiltersOrAuthorizeUnknownDestination() throws {
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    let writer = "ai.buildwithpi.ravenvoice"
+    let editor = NSRunningApplication.current
+    let editorID = try XCTUnwrap(editor.bundleIdentifier)
+    var destination: NSRunningApplication? = editor
+    let reader = Clipboard(pasteboard: board, frontmostApplication: { destination })
+    var captured: [String?] = []
+    reader.onNewCopy { captured.append($0.application) }
+    Defaults[.enabledPasteboardTypes] = [.string]
+    Defaults[.ignoreRegexp] = []
+    Defaults[.ignoredApps] = []
+    func emit(transient: Bool = false) {
+      let item = NSPasteboardItem()
+      item.setString("synthetic sample", forType: .string)
+      item.setString(writer, forType: .source)
+      if transient { item.setData(Data(), forType: .transient) }
+      board.clearContents()
+      XCTAssertTrue(board.writeObjects([item]))
+      reader.checkForChangesInPasteboard()
+    }
+    emit(transient: true)
+    Defaults[.ignoredApps] = [editorID]
+    emit()
+    Defaults[.ignoredApps] = [writer]
+    emit()
+    Defaults[.ignoreAllAppsExceptListed] = true
+    emit() // Marker is allowlisted, destination is not.
+    destination = nil
+    emit()
+    destination = editor
+    Defaults[.ignoredApps] = [editorID, writer]
+    Defaults[.ignoreRegexp] = ["^synthetic"]
+    emit()
+    Defaults[.ignoreRegexp] = []
+    Defaults[.ignoreEvents] = true
+    emit()
+    XCTAssertTrue(captured.isEmpty)
+    Defaults[.ignoreEvents] = false
+    emit()
+    XCTAssertEqual(captured, [writer])
+  }
+
+  @MainActor
+  func testTransientPasteThenRestoredRichItemDoesNotCaptureDictation() throws {
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    let reader = Clipboard(pasteboard: board, frontmostApplication: { .current })
+    Defaults[.enabledPasteboardTypes] = [.string, .rtf]
+    Defaults[.ignoredApps] = []
+    Defaults[.ignoreRegexp] = []
+    let rtf = Data(#"{\rtf1 Original}"#.utf8)
+    var seen: [HistoryItem] = []
+    reader.onNewCopy { seen.append($0) }
+    func emit(_ text: String, _ extra: (NSPasteboardItem) -> Void) {
+      let item = NSPasteboardItem()
+      item.setString(text, forType: .string)
+      extra(item)
+      board.clearContents()
+      XCTAssertTrue(board.writeObjects([item]))
+      reader.checkForChangesInPasteboard()
+    }
+    emit("Original") { $0.setData(rtf, forType: .rtf) }
+    emit("Ephemeral dictation") {
+      $0.setString("ai.buildwithpi.ravenvoice", forType: .source)
+      $0.setData(Data(), forType: .transient)
+    }
+    emit("Original") { $0.setData(rtf, forType: .rtf) }
+    XCTAssertEqual(seen.map(\.text), ["Original", "Original"])
+    XCTAssertEqual(seen.last?.rtfData, rtf)
+  }
+
+  @MainActor
+  func testIncompleteOrInvalidSourceAttributionFallsBackWithoutStoringMarkers() throws {
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    let editor = NSRunningApplication.current
+    let editorID = try XCTUnwrap(editor.bundleIdentifier)
+    let reader = Clipboard(pasteboard: board, frontmostApplication: { editor })
+    var captured: [HistoryItem] = []
+    reader.onNewCopy { captured.append($0) }
+    Defaults[.ignoredApps] = []
+    Defaults[.ignoreRegexp] = []
+    let writer = "ai.buildwithpi.ravenvoice"
+    let cases: [[String?]] = [[nil], [""], ["com..broken"], ["file:///bad"], [writer + "\n"],
+                              [writer, nil], [writer, "org.example.Other"]]
+    for hints in cases {
+      let items = hints.enumerated().map { index, hint in
+        let item = NSPasteboardItem()
+        item.setString("fixture \(index)", forType: .string)
+        if let hint { item.setString(hint, forType: .source) }
+        return item
+      }
+      board.clearContents()
+      XCTAssertTrue(board.writeObjects(items))
+      reader.checkForChangesInPasteboard()
+    }
+    XCTAssertEqual(captured.map(\.application), cases.map { _ in editorID })
+    XCTAssertTrue(captured.allSatisfy { $0.contents.allSatisfy { $0.type != NSPasteboard.PasteboardType.source.rawValue } })
+  }
+
   func testIgnoreTransientTypes() {
     assertIgnoresPrivacyMarker(transientType)
   }

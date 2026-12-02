@@ -23,6 +23,14 @@ Default ignored source apps include common password managers: 1Password, Bitward
 
 Image OCR is off by default. Users must enable **Storage → Recognize text in images** before Maccy runs on-device OCR for image titles/search text.
 
+## Clipboard writers and dictation
+
+`org.nspasteboard.source` is an optional writer label, not proof of identity. For example, a reusable text copy marked `ai.buildwithpi.ravenvoice` can display RavenVoice even while an editor is frontmost. All merged items must declare the same well-formed identifier; otherwise the label falls back to the frontmost app. The marker is not a content representation. Earlier archive rows are not relabeled.
+
+The frontmost app and each valid writer hint must pass app filtering. An ignored editor or writer blocks the capture. In allowlist mode, an unknown destination is not authorized by a marker. Maccy's own replay keeps its existing attribution path. Pause, ignored types and text rules still apply.
+
+A writer can mark a temporary paste `org.nspasteboard.TransientType`: Maccy skips it, even when it also carries ordinary text. This does not erase the system clipboard or the writer's own history. Restoring a previous clipboard item is another observable copy. An unmarked copy is eligible for capture, not guaranteed to have been saved between polls.
+
 ## Delete behavior
 
 Archive deletion uses tombstones first, then later physical cleanup. This prevents deleted rows from reappearing during maintenance/import flows.
