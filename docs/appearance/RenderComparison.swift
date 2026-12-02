@@ -232,7 +232,18 @@ private func sampleSRGB(_ image: CGImage, x: Int, y: Int) -> Color {
     for (index, mode) in cases.enumerated() {
         let palette = mode.maccyPalette
         let theme = mode.ravenTheme.colors.base
-        let editorText = contrast(Color(hex: theme.bodyText), Color(hex: theme.editorBackground))
+        if !mode.increased {
+            let roles = [("surface", palette.surface, theme.windowBackground), ("field", palette.field, theme.fieldBackground),
+                         ("edge", palette.edge, theme.windowBorder), ("text", palette.text, theme.bodyText),
+                         ("accent", palette.accent, theme.accent), ("selection", palette.selection, theme.selectionBackground)]
+            for (name, color, hex) in roles {
+                let a = color.resolve(in: EnvironmentValues()), b = Color(hex: hex).resolve(in: EnvironmentValues())
+                precondition(max(abs(a.red - b.red), abs(a.green - b.green), abs(a.blue - b.blue), abs(a.opacity - b.opacity)) < 0.001,
+                             "Shared Raven role drift: \(mode.label) \(name) should match \(hex)")
+            }
+        }
+        // OverlayTranscriptEditor draws text directly on the same opaque panel surface as its title.
+        let editorText = contrast(Color(hex: theme.bodyText), Color(hex: theme.panelBackground))
         let resultTitle = contrast(Color(hex: theme.titleText), Color(hex: theme.panelBackground))
         let resultHint = contrast(Color(hex: theme.hintText), Color(hex: theme.panelBackground))
         let selected = contrast(palette.text, palette.selection)
