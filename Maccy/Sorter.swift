@@ -29,6 +29,24 @@ class Sorter {
       .sorted(by: byPinned)
   }
 
+  func sort(_ items: [HistoryItemDecorator], by: By = Defaults[.sortBy]) -> [HistoryItemDecorator] {
+    items.sorted(by: popupOrdering(by: by))
+  }
+
+  func popupOrdering(by: By = Defaults[.sortBy]) -> (HistoryItemDecorator, HistoryItemDecorator) -> Bool {
+    let pinsAtBottom = Defaults[.pinTo] == .bottom
+    return { lhs, rhs in
+      if lhs.isPinned != rhs.isPinned {
+        return pinsAtBottom ? lhs.isUnpinned : lhs.isPinned
+      }
+      switch by {
+      case .firstCopiedAt: return lhs.firstCopiedAt > rhs.firstCopiedAt
+      case .numberOfCopies: return lhs.numberOfCopies > rhs.numberOfCopies
+      case .lastCopiedAt: return lhs.lastCopiedAt > rhs.lastCopiedAt
+      }
+    }
+  }
+
   private func bySortingAlgorithm(_ lhs: HistoryItem, _ rhs: HistoryItem, _ by: By) -> Bool {
     switch by {
     case .firstCopiedAt:

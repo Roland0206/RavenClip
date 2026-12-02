@@ -119,6 +119,66 @@ final class ArchiveModeTests: XCTestCase {
     XCTAssertEqual(viewModel.searchStatus, .idle)
   }
 
+  func testChangingContentFilterRestartsSearchAndKeepsFilterOnNextPage() async {
+    let store = FakeArchiveBrowsingStore(initialRows: [])
+    let viewModel = ArchiveModeViewModel(store: store, pageSize: 1)
+    store.searchPages[0] = PopupHistorySearchPage(rows: [row("all")], nextOffset: 1)
+    viewModel.query = "match"
+    await viewModel.loadFirstPage()
+    XCTAssertTrue(viewModel.hasMore)
+
+    viewModel.contentFilter = .files
+    XCTAssertFalse(viewModel.hasMore)
+    XCTAssertNil(viewModel.selectedRowID)
+
+    store.searchPages[0] = PopupHistorySearchPage(rows: [row("first file")], nextOffset: 1)
+    store.searchPages[1] = PopupHistorySearchPage(rows: [row("second file")], nextOffset: nil)
+    await viewModel.loadFirstPage()
+    await viewModel.loadNextPage()
+
+    XCTAssertEqual(store.searchRequests.map(\.contentFilter), [.all, .files, .files])
+    XCTAssertEqual(store.searchRequests.map(\.offset), [0, 0, 1])
+    XCTAssertEqual(viewModel.rows.map(\.title), ["first file", "second file"])
+  }
+
+  func testChangingSelectionCancelsOldPreviewWithoutClearingNewLoadingState() async {
+    let store = FakeArchiveBrowsingStore(initialRows: [row("old"), row("new")])
+    let viewModel = ArchiveModeViewModel(store: store)
+    var previews: [String: CheckedContinuation<HistoryItem, Error>] = [:]
+    var cancelledTitles: [String] = []
+    store.loadPreview = { row in
+      let item = try await withCheckedThrowingContinuation { previews[row.title] = $0 }
+      if Task.isCancelled { cancelledTitles.append(row.title) }
+      return item
+    }
+    await viewModel.loadFirstPage()
+    let oldTask = Task { await viewModel.loadSelectedPreview() }
+    while previews["old"] == nil { await Task.yield() }
+
+    viewModel.moveSelection(by: 1)
+    let newTask = Task { await viewModel.loadSelectedPreview() }
+    while previews["new"] == nil { await Task.yield() }
+    previews.removeValue(forKey: "old")?.resume(returning: store.itemsByTitle["old"]!)
+    await oldTask.value
+
+    XCTAssertEqual(cancelledTitles, ["old"])
+    XCTAssertNil(viewModel.selectedItem)
+    XCTAssertTrue(viewModel.isLoadingPreview)
+
+    previews.removeValue(forKey: "new")?.resume(returning: store.itemsByTitle["new"]!)
+    await newTask.value
+
+    XCTAssertFalse(viewModel.isLoadingPreview)
+    XCTAssertEqual(viewModel.selectedItem?.item?.title, "new")
+  }
+
+  func testPastePermissionShowsNoticeOnlyForDeniedExplicitPaste() {
+    var notices = 0
+    XCTAssertFalse(Accessibility.authorizePaste(isTrusted: false) { notices += 1 })
+    XCTAssertTrue(Accessibility.authorizePaste(isTrusted: true) { notices += 1 })
+    XCTAssertEqual(notices, 1)
+  }
+
   func testPreviewMaterializesOnlyAfterSelectionLoads() async {
     let store = FakeArchiveBrowsingStore(initialRows: [row("lazy")])
     let viewModel = ArchiveModeViewModel(store: store, pageSize: 10)
@@ -130,7 +190,7 @@ final class ArchiveModeTests: XCTestCase {
     await viewModel.loadSelectedPreview()
 
     XCTAssertEqual(store.materializedRowIDs, [viewModel.rows[0].id])
-    XCTAssertEqual(viewModel.selectedItem?.item.title, "lazy")
+    XCTAssertEqual(viewModel.selectedItem?.title, "lazy")
   }
 
   func testDeleteRemovesSelectedRowWithoutReloadingFullCorpus() async {
@@ -138,9 +198,10 @@ final class ArchiveModeTests: XCTestCase {
     let viewModel = ArchiveModeViewModel(store: store, pageSize: 10)
 
     await viewModel.loadFirstPage()
+    let selectedID = viewModel.rows[0].id
     await viewModel.deleteSelected()
 
-    XCTAssertEqual(store.deletedRowIDs, ["legacy-\(ObjectIdentifier(store.itemsByTitle["delete me"]!).hashValue)"])
+    XCTAssertEqual(store.deletedRowIDs, [selectedID])
     XCTAssertEqual(viewModel.rows.map(\.title), ["keep me"])
   }
 
@@ -185,6 +246,7 @@ private final class FakeArchiveBrowsingStore: ArchiveBrowsingStore {
   var searchError: Error?
   var initialPageLimits: [Int] = []
   var materializedRowIDs: [String] = []
+  var loadPreview: ((PopupHistoryRow) async throws -> HistoryItem)?
   var deletedRowIDs: [String] = []
   var assignedPinSet = Set<String>()
   var setPinCalls: [(rowID: String, pin: String?)] = []
@@ -203,7 +265,7 @@ private final class FakeArchiveBrowsingStore: ArchiveBrowsingStore {
     }
   }
 
-  func loadInitialPage(limit: Int) throws -> ArchiveModePage {
+  func loadInitialPage(limit: Int, contentFilter: ArchiveContentFilter) throws -> ArchiveModePage {
     initialPageLimits.append(limit)
     let rows = Array(initialRows.prefix(limit))
     return ArchiveModePage(
@@ -214,7 +276,9 @@ private final class FakeArchiveBrowsingStore: ArchiveBrowsingStore {
     )
   }
 
-  func loadMoreRecentRows(after cursor: PopupHistoryPageCursor, limit: Int) throws -> PopupHistoryRecentPage {
+  func loadMoreRecentRows(
+    after cursor: PopupHistoryPageCursor, limit: Int, contentFilter: ArchiveContentFilter
+  ) throws -> PopupHistoryRecentPage {
     let rows = Array(recentRows.prefix(limit))
     recentRows.removeFirst(min(limit, recentRows.count))
     return PopupHistoryRecentPage(
@@ -233,8 +297,9 @@ private final class FakeArchiveBrowsingStore: ArchiveBrowsingStore {
     return searchPages[request.offset] ?? PopupHistorySearchPage(rows: [], nextOffset: nil)
   }
 
-  func materialize(_ row: PopupHistoryRow) throws -> HistoryItem {
+  func materializeForPreview(_ row: PopupHistoryRow) async throws -> HistoryItem {
     materializedRowIDs.append(row.id)
+    if let loadPreview { return try await loadPreview(row) }
     return row.materializeLegacyItem()!
   }
 
@@ -267,11 +332,13 @@ private final class DelayedSearchArchiveBrowsingStore: ArchiveBrowsingStore {
     )
   }
 
-  func loadInitialPage(limit: Int) throws -> ArchiveModePage {
+  func loadInitialPage(limit: Int, contentFilter: ArchiveContentFilter) throws -> ArchiveModePage {
     ArchiveModePage(rows: [], nextRecentCursor: nil)
   }
 
-  func loadMoreRecentRows(after cursor: PopupHistoryPageCursor, limit: Int) throws -> PopupHistoryRecentPage {
+  func loadMoreRecentRows(
+    after cursor: PopupHistoryPageCursor, limit: Int, contentFilter: ArchiveContentFilter
+  ) throws -> PopupHistoryRecentPage {
     PopupHistoryRecentPage(rows: [], nextCursor: nil)
   }
 
@@ -281,7 +348,7 @@ private final class DelayedSearchArchiveBrowsingStore: ArchiveBrowsingStore {
     }
   }
 
-  func materialize(_ row: PopupHistoryRow) throws -> HistoryItem {
+  func materializeForPreview(_ row: PopupHistoryRow) async throws -> HistoryItem {
     row.materializeLegacyItem()!
   }
 

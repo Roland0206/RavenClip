@@ -5,7 +5,7 @@ import Defaults
 // swiftlint:disable type_body_length
 class ClipboardTests: XCTestCase {
   let clipboard = Clipboard.shared
-  let pasteboard = NSPasteboard.general
+  let pasteboard = Clipboard.defaultPasteboard
   let image = NSImage(named: "NSInfo")!
   let coloredString = NSAttributedString(string: "foo",
                                          attributes: [.foregroundColor: NSColor.red])
@@ -27,6 +27,7 @@ class ClipboardTests: XCTestCase {
   let savedIgnoreAllAppsExceptListed = Defaults[.ignoreAllAppsExceptListed]
   let savedIgnoredApps = Defaults[.ignoredApps]
   let savedIgnoredPasteboardTypes = Defaults[.ignoredPasteboardTypes]
+  let savedIgnoreRegexp = Defaults[.ignoreRegexp]
 
   override func setUp() {
     super.setUp()
@@ -42,6 +43,7 @@ class ClipboardTests: XCTestCase {
     Defaults[.ignoreAllAppsExceptListed] = savedIgnoreAllAppsExceptListed
     Defaults[.ignoredApps] = savedIgnoredApps
     Defaults[.ignoredPasteboardTypes] = savedIgnoredPasteboardTypes
+    Defaults[.ignoreRegexp] = savedIgnoreRegexp
     clipboard.clearHooks()
   }
 
@@ -54,6 +56,49 @@ class ClipboardTests: XCTestCase {
     pasteboard.declareTypes([.string], owner: nil)
     pasteboard.setString("bar", forType: .string)
     waitForExpectations(timeout: 2)
+  }
+
+  @MainActor
+  func testInvalidIgnoreRegexpEditsDoNotReplaceSavedRule() {
+    Defaults[.ignoreRegexp] = ["[", "^private$", "^keep-ignoring$"]
+
+    XCTAssertEqual(IgnoreRegexpsSettingsView.commit("(", at: 1, replacing: "^private$"), .invalidSyntax)
+    XCTAssertEqual(IgnoreRegexpsSettingsView.commit("", at: 1, replacing: "^private$"), .empty)
+    XCTAssertEqual(Defaults[.ignoreRegexp], ["[", "^private$", "^keep-ignoring$"])
+    XCTAssertTrue(IgnoredRegexps.shared.matches("private"))
+    XCTAssertEqual(IgnoredRegexps.shared.invalidSavedPatterns, ["["])
+
+    XCTAssertNil(IgnoreRegexpsSettingsView.commit("^updated$", at: 1, replacing: "^private$"))
+    XCTAssertEqual(Defaults[.ignoreRegexp], ["[", "^updated$", "^keep-ignoring$"])
+    XCTAssertFalse(IgnoredRegexps.shared.matches("private"))
+    XCTAssertTrue(IgnoredRegexps.shared.matches("updated"))
+    XCTAssertTrue(IgnoredRegexps.shared.matches("keep-ignoring"))
+  }
+
+  @MainActor
+  func testClipboardAppliesValidIgnoreRegexpsAfterInvalidSavedRule() {
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    let clipboard = Clipboard(pasteboard: board)
+    Defaults[.enabledPasteboardTypes] = [.string]
+    Defaults[.ignoredApps] = []
+    Defaults[.ignoredPasteboardTypes] = []
+    Defaults[.ignoreRegexp] = ["[", "^private 🔑$"]
+    var captured: [String] = []
+    clipboard.onNewCopy { captured.append($0.title) }
+
+    for string in ["private 🔑", "public"] {
+      board.clearContents()
+      XCTAssertTrue(board.setString(string, forType: .string))
+      clipboard.checkForChangesInPasteboard()
+    }
+
+    Defaults[.ignoreRegexp] = []
+    board.clearContents()
+    XCTAssertTrue(board.setString("private 🔑", forType: .string))
+    clipboard.checkForChangesInPasteboard()
+
+    XCTAssertEqual(captured, ["public", "private 🔑"])
   }
 
   func testIgnoreStringWithOnlySpaces() {
@@ -138,32 +183,25 @@ class ClipboardTests: XCTestCase {
     XCTAssertFalse(Defaults[.ignoreOnlyNextEvent])
   }
 
-  func testIgnoreApplication() {
-    Defaults[.ignoredApps] = ["com.apple.dt.Xcode", "com.apple.finder"] // Finder is on Bitrise
+  @MainActor
+  func testApplicationFilterUsesSameSourceForExclusionAndAllowList() throws {
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    let source = NSRunningApplication.current
+    let bundleID = try XCTUnwrap(source.bundleIdentifier)
+    let reader = Clipboard(pasteboard: board, frontmostApplication: { source })
+    var captured: [HistoryItem] = []
+    reader.onNewCopy { captured.append($0) }
+    Defaults[.ignoredApps] = [bundleID]
 
-    let hookExpectation = expectation(description: "Hook is called")
-    hookExpectation.isInverted = true
-    clipboard.onNewCopy({ (_: HistoryItem) in
-      hookExpectation.fulfill()
-    })
-    clipboard.start()
-    pasteboard.declareTypes([.string], owner: nil)
-    pasteboard.setString("bar", forType: .string)
-    waitForExpectations(timeout: 2)
-  }
-
-  func testIgnoreAllApplicationsExcept() {
-    Defaults[.ignoreAllAppsExceptListed] = true
-    Defaults[.ignoredApps] = ["com.apple.dt.Xcode", "com.apple.finder"] // Finder is on Bitrise
-
-    let hookExpectation = expectation(description: "Hook is called")
-    clipboard.onNewCopy({ (_: HistoryItem) in
-      hookExpectation.fulfill()
-    })
-    clipboard.start()
-    pasteboard.declareTypes([.string], owner: nil)
-    pasteboard.setString("bar", forType: .string)
-    waitForExpectations(timeout: 2)
+    for allowList in [false, true] {
+      Defaults[.ignoreAllAppsExceptListed] = allowList
+      board.clearContents()
+      XCTAssertTrue(board.setString("synthetic filter fixture", forType: .string))
+      reader.checkForChangesInPasteboard()
+      XCTAssertEqual(captured.count, allowList ? 1 : 0)
+    }
+    XCTAssertEqual(captured.first?.application, bundleID)
   }
 
   func testIgnoreTransientTypes() {

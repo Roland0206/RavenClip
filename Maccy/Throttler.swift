@@ -1,38 +1,44 @@
 import Foundation
 
-// Based on https://www.craftappco.com/blog/2018/5/30/simple-throttling-in-swift.
-class Throttler {
-  var minimumDelay: TimeInterval
+// Called on the main queue by popup search.
+final class Throttler {
+  private let minimumDelay: TimeInterval
+  private var lastRun: DispatchTime?
+  private var workItem: DispatchWorkItem?
+  private var pendingBlock: (() -> Void)?
 
-  private var workItem: DispatchWorkItem = DispatchWorkItem(block: {})
-  private var previousRun: Date = Date.distantPast
-  private let queue: DispatchQueue
-
-  init(minimumDelay: TimeInterval, queue: DispatchQueue = DispatchQueue.main) {
+  init(minimumDelay: TimeInterval) {
     self.minimumDelay = minimumDelay
-    self.queue = queue
   }
 
   func throttle(_ block: @escaping () -> Void) {
-    // Cancel any existing work item if it has not yet executed
-    cancel()
+    let now = DispatchTime.now()
+    pendingBlock = block
 
-    // Re-assign workItem with the new block task,
-    // resetting the previousRun time when it executes
-    workItem = DispatchWorkItem { [weak self] in
-      self?.previousRun = Date()
-      block()
+    if let deadline = lastRun.map({ $0 + minimumDelay }), now < deadline {
+      guard workItem == nil else { return }
+
+      let workItem = DispatchWorkItem { [weak self] in self?.runPending() }
+      self.workItem = workItem
+      DispatchQueue.main.asyncAfter(deadline: deadline, execute: workItem)
+    } else {
+      workItem?.cancel()
+      runPending()
     }
-
-    // If the time since the previous run is more than the required minimum delay
-    // => execute the workItem immediately
-    // else
-    // => delay the workItem execution by the minimum delay time
-    let delay = previousRun.timeIntervalSinceNow > minimumDelay ? 0 : minimumDelay
-    queue.asyncAfter(deadline: .now() + Double(delay), execute: workItem)
   }
 
   func cancel() {
-    workItem.cancel()
+    workItem?.cancel()
+    workItem = nil
+    pendingBlock = nil
+    lastRun = nil
+  }
+
+  private func runPending() {
+    workItem = nil
+    let block = pendingBlock
+    pendingBlock = nil
+    lastRun = .now()
+    block?()
   }
 }

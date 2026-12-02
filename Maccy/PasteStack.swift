@@ -6,8 +6,7 @@ class PasteStack: Identifiable, Hashable {
   private static var listener: Any?
 
   static func initializeIfNeeded() {
-    guard listener == nil else { return }
-    Accessibility.check()
+    guard listener == nil, Accessibility.isTrusted else { return }
 
     var pasteDown: Bool = false
     listener = NSEvent.addGlobalMonitorForEvents(matching: [.keyUp, .keyDown]) { event in
@@ -28,7 +27,7 @@ class PasteStack: Identifiable, Hashable {
     }
   }
 
-  var id: UUID = UUID()
+  let id = "paste-stack-\(UUID())"
   var items: [HistoryItemDecorator] = []
   var modifierFlags: NSEvent.ModifierFlags
 

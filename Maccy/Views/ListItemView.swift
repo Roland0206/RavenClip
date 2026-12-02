@@ -30,7 +30,7 @@ enum SelectionAppearance {
 
 struct ListItemView<Title: View, ID: Hashable>: View {
   var id: ID
-  var selectionId: UUID
+  var selectionId: String
   var appIcon: ApplicationImage?
   var image: NSImage?
   var accessoryImage: NSImage?

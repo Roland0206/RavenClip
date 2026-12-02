@@ -1,4 +1,6 @@
+import Defaults
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct ArchiveModeView: View {
   @State private var viewModel: ArchiveModeViewModel
@@ -29,10 +31,10 @@ struct ArchiveModeView: View {
     .onKeyPress(.escape) {
       viewModel.cancelSearch() ? .handled : .ignored
     }
-    .task(id: viewModel.query) {
+    .task(id: viewModel.searchInputs) {
       let revision = viewModel.searchRevision
       if viewModel.isSearching {
-        try? await Task.sleep(for: .milliseconds(250))
+        try? await Task.sleep(for: .milliseconds(120))
       }
       guard !Task.isCancelled, viewModel.searchRevision == revision else { return }
       await viewModel.loadFirstPage()
@@ -45,14 +47,15 @@ struct ArchiveModeView: View {
 
 private struct ArchiveModeToolbarView: View {
   @Bindable var viewModel: ArchiveModeViewModel
+  @FocusState private var searchFocused: Bool
 
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
       HStack(alignment: .firstTextBaseline) {
         VStack(alignment: .leading, spacing: 3) {
-          Text("Archive Mode")
+          Text("Clipboard Archive")
             .font(.title2.weight(.semibold))
-          Text("Browse deep clipboard history without loading the full corpus.")
+          Text("Find and reuse older clipboard items.")
             .font(.caption)
             .foregroundStyle(.secondary)
         }
@@ -62,41 +65,63 @@ private struct ArchiveModeToolbarView: View {
         ArchiveModeActionBar(viewModel: viewModel)
       }
 
-      HStack(spacing: 10) {
-        Image(systemName: "magnifyingglass")
-          .foregroundStyle(.secondary)
-        TextField("Search archive", text: $viewModel.query)
-          .textFieldStyle(.plain)
-          .disableAutocorrection(true)
-          .onKeyPress(.downArrow) {
-            viewModel.moveSelection(by: 1)
-            return .handled
-          }
-          .onKeyPress(.upArrow) {
-            viewModel.moveSelection(by: -1)
-            return .handled
-          }
-        if !viewModel.query.isEmpty {
-          Button {
-            viewModel.query = ""
-          } label: {
-            Image(systemName: "xmark.circle.fill")
-              .foregroundStyle(.secondary)
-          }
-          .buttonStyle(.plain)
+      HStack(spacing: 12) {
+        HStack(spacing: 10) {
+          Image(systemName: "magnifyingglass")
+            .foregroundStyle(.secondary)
+            .accessibilityHidden(true)
+          TextField("Search archive", text: $viewModel.query)
+            .textFieldStyle(.plain)
+            .focused($searchFocused)
+            .disableAutocorrection(true)
+            .onSubmit {
+              Task { await viewModel.performPrimaryAction() }
+            }
+            .onKeyPress(.downArrow) {
+              viewModel.moveSelection(by: 1)
+              return .handled
+            }
+            .onKeyPress(.upArrow) {
+              viewModel.moveSelection(by: -1)
+              return .handled
+            }
+          if !viewModel.query.isEmpty {
+            Button {
+              viewModel.query = ""
+            } label: {
+              Image(systemName: "xmark.circle.fill")
+                .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Clear search")
+            .help("Clear search")
 
-          SearchStatusIndicator(status: viewModel.searchStatus)
+            SearchStatusIndicator(status: viewModel.searchStatus)
+          }
         }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 7)
+        .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+        Picker("Item type", selection: $viewModel.contentFilter) {
+          Text("All").tag(ArchiveContentFilter.all)
+          Text("Text").tag(ArchiveContentFilter.text)
+          Text("Images").tag(ArchiveContentFilter.images)
+          Text("Files").tag(ArchiveContentFilter.files)
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .accessibilityLabel("Item type")
+        .fixedSize()
       }
-      .padding(.horizontal, 11)
-      .padding(.vertical, 7)
-      .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
     .padding(16)
+    .defaultFocus($searchFocused, true)
   }
 }
 
 private struct ArchiveModeActionBar: View {
+  @Default(.pasteByDefault) private var pasteByDefault
   @Bindable var viewModel: ArchiveModeViewModel
 
   var body: some View {
@@ -105,6 +130,12 @@ private struct ArchiveModeActionBar: View {
         ProgressView()
           .controlSize(.small)
       }
+
+      Text(pasteByDefault ? "↩ Paste" : "↩ Copy")
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .accessibilityLabel(pasteByDefault ? "Return to paste selected item" : "Return to copy selected item")
+        .help(pasteByDefault ? "Press Return in search or the list to paste" : "Press Return in search or the list to copy")
 
       Button {
         Task { await viewModel.copySelected() }
@@ -124,17 +155,20 @@ private struct ArchiveModeActionBar: View {
         Task { await viewModel.togglePinSelected() }
       } label: {
         Label(viewModel.selectedRow?.isPinned == true ? "Unpin" : "Pin", systemImage: "pin")
+          .labelStyle(.iconOnly)
       }
+      .help(viewModel.selectedRow?.isPinned == true ? "Unpin" : "Pin")
       .disabled(!viewModel.canActOnSelection)
 
       Button(role: .destructive) {
         Task { await viewModel.deleteSelected() }
       } label: {
         Label("Delete", systemImage: "trash")
+          .labelStyle(.iconOnly)
       }
+      .help("Delete")
       .disabled(!viewModel.canActOnSelection)
     }
-    .labelStyle(.iconOnly)
     .controlSize(.small)
   }
 }
@@ -154,6 +188,11 @@ private struct ArchiveModeResultsView: View {
           }
         }
         .listStyle(.inset)
+        .onKeyPress(.return, phases: .down) { press in
+          guard press.modifiers.isEmpty, viewModel.canActOnSelection else { return .ignored }
+          Task { await viewModel.performPrimaryAction() }
+          return .handled
+        }
 
         if viewModel.state == .loading && viewModel.rows.isEmpty {
           ArchiveModeLoadingView(title: viewModel.isSearching ? "Searching archive…" : "Loading archive…")
@@ -176,17 +215,12 @@ private struct ArchiveModeResultsHeaderView: View {
 
   var body: some View {
     HStack {
-      VStack(alignment: .leading, spacing: 2) {
-        Text(viewModel.modeTitle)
-          .font(.headline)
-        Text(viewModel.isSearching ? "Bounded archive search page" : "Pinned items followed by recent pages")
-          .font(.caption)
-          .foregroundStyle(.secondary)
-      }
+      Text(viewModel.modeTitle)
+        .font(.headline)
 
       Spacer()
 
-      Text("\(viewModel.rows.count) loaded")
+      Text("Showing \(viewModel.rows.count)")
         .font(.caption.weight(.medium))
         .foregroundStyle(.secondary)
         .padding(.horizontal, 8)
@@ -224,8 +258,8 @@ private struct ArchiveModeRowView: View {
       }
 
       HStack(spacing: 6) {
-        if let bundle = row.applicationBundleIdentifier, !bundle.isEmpty {
-          ArchiveModeBadge(systemImage: "app", text: bundle)
+        if let sourceApp = row.sourceAppName ?? row.applicationBundleIdentifier, !sourceApp.isEmpty {
+          ArchiveModeBadge(systemImage: "app", text: sourceApp)
         }
 
         ArchiveModeBadge(systemImage: "number", text: "\(row.numberOfCopies)")
@@ -238,7 +272,7 @@ private struct ArchiveModeRowView: View {
           let content = row.contents[index]
           ArchiveModeBadge(
             systemImage: content.hasPayload ? "doc" : "doc.badge.questionmark",
-            text: content.type
+            text: UTType(content.type)?.localizedDescription ?? content.type
           )
         }
       }
@@ -277,7 +311,7 @@ private struct ArchiveModeStatusView: View {
 
       Spacer()
 
-      Button(viewModel.isLoadingNextPage ? "Loading…" : "Load More") {
+      Button(viewModel.isLoadingNextPage ? "Loading…" : "Show More") {
         Task { await viewModel.loadNextPage() }
       }
       .disabled(!viewModel.hasMore || viewModel.isLoadingNextPage || viewModel.state == .loading)
@@ -290,10 +324,8 @@ private struct ArchiveModeStatusView: View {
   }
 
   private var statusText: String {
-    if viewModel.hasMore {
-      return "Page bounded. More results available."
-    }
-    return "End of current result set."
+    if viewModel.state == .loading || viewModel.rows.isEmpty { return "" }
+    return viewModel.hasMore ? "More items available" : "No more items"
   }
 }
 
@@ -318,13 +350,15 @@ private struct ArchiveModePreviewView: View {
       ZStack {
         if viewModel.isLoadingPreview {
           ArchiveModeLoadingView(title: "Loading selected item…")
+        } else if let error = viewModel.previewError {
+          ArchiveModeEmptyView(title: "Preview unavailable", message: error, systemImage: "exclamationmark.triangle")
         } else if let item = viewModel.selectedItem {
           PreviewItemView(item: item, searchQuery: viewModel.query)
             .padding(16)
         } else {
           ArchiveModeEmptyView(
             title: "Select an item",
-            message: "Payload bytes load only after selection.",
+            message: "Choose an item to see its contents.",
             systemImage: "sidebar.right"
           )
         }

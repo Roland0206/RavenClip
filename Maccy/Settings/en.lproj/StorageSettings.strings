@@ -7,6 +7,13 @@
 "RecognizeTextInImages" = "Recognize text in images";
 "RecognizeTextInImagesTooltip" = "Off by default for privacy. When enabled, Maccy uses on-device OCR to make saved images searchable.";
 "Size" = "Size:";
+"Archive" = "Archive:";
+"Items: %ld · %@ on disk" = "Items: %ld · %@ on disk";
+"Storage usage unavailable" = "Storage usage unavailable";
+"Refresh archive usage" = "Refresh archive usage";
+"Limits apply to unpinned items. Pinned items are kept until you delete them." = "Limits apply to unpinned items. Pinned items are kept until you delete them.";
+"Unpinned item limit:" = "Unpinned item limit:";
+"Unlimited" = "Unlimited";
 "SizeTooltip" = "Number of history items to keep.\nDefault: 200.";
 "CurrentSizeTooltip" = "Current size on disk.";
 "SortBy" = "Sort by:";

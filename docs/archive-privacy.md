@@ -1,6 +1,8 @@
 # Archive privacy defaults
 
-Archive storage keeps clipboard data on disk for longer than popup history. Defaults favour bounded non-text retention:
+The popup shows a page of history; its page size is not a retention limit. With archive storage active, **Settings → Storage** shows the archive's visible item count and total file size (SQLite database and sidecars plus external payload files). Refresh the figure after a large copy or cleanup. Deleting an item can lower the count before it frees disk space.
+
+The unpinned item limit defaults to **Unlimited** (`0`). Age-based retention still applies, and pinned items are exempt from automatic removal. The legacy history size control appears only when the legacy store is active. Default retention by type:
 
 - Plain text: Forever
 - Rich text & web content: 30 days

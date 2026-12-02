@@ -1,6 +1,6 @@
 import SwiftUI
 import Defaults
-import Settings
+import enum Settings.Settings
 
 struct StorageSettingsPane: View {
   @Observable
@@ -67,7 +67,11 @@ struct StorageSettingsPane: View {
   @Default(.archiveMaximumItemCount) private var archiveMaximumItemCount
 
   @State private var viewModel = ViewModel()
-  @State private var storageSize = Storage.shared.size
+  @State private var archiveUsage: ArchiveStorageUsage?
+  @State private var usageUnavailable = false
+  @State private var usageRevision = 0
+
+  private var archiveStore: ArchivePopupHistoryStore? { History.shared.activeArchiveStore }
 
   private let sizeFormatter: NumberFormatter = {
     let formatter = NumberFormatter()
@@ -84,91 +88,127 @@ struct StorageSettingsPane: View {
   }()
 
   var body: some View {
-    Settings.Container(contentWidth: 450) {
-      Settings.Section(
-        bottomDivider: true,
-        label: { Text("Save", tableName: "StorageSettings") }
-      ) {
-        Toggle(
-          isOn: $viewModel.saveFiles,
-          label: { Text("Files", tableName: "StorageSettings") }
-        )
-        Toggle(
-          isOn: $viewModel.saveImages,
-          label: { Text("Images", tableName: "StorageSettings") }
-        )
-        Toggle(
-          isOn: $viewModel.saveText,
-          label: { Text("Text", tableName: "StorageSettings") }
-        )
-        Text("SaveDescription", tableName: "StorageSettings")
-          .controlSize(.small)
-          .foregroundStyle(.gray)
-        Toggle(
-          isOn: $recognizeTextInImages,
-          label: { Text("RecognizeTextInImages", tableName: "StorageSettings") }
-        )
+    if let archiveStore {
+      Settings.Container(contentWidth: 450) {
+        saveSection
+        archiveUsageSection(store: archiveStore)
+        archiveRetentionSection
+        sortSection
+      }
+    } else {
+      Settings.Container(contentWidth: 450) {
+        saveSection
+        legacySizeSection
+        sortSection
+      }
+    }
+  }
+
+  private var saveSection: Settings.Section {
+    Settings.Section(bottomDivider: true, label: { Text("Save", tableName: "StorageSettings") }) {
+      Toggle(isOn: $viewModel.saveFiles) { Text("Files", tableName: "StorageSettings") }
+      Toggle(isOn: $viewModel.saveImages) { Text("Images", tableName: "StorageSettings") }
+      Toggle(isOn: $viewModel.saveText) { Text("Text", tableName: "StorageSettings") }
+      Text("SaveDescription", tableName: "StorageSettings")
+        .controlSize(.small)
+        .foregroundStyle(.secondary)
+      Toggle(isOn: $recognizeTextInImages) { Text("RecognizeTextInImages", tableName: "StorageSettings") }
         .help(Text("RecognizeTextInImagesTooltip", tableName: "StorageSettings"))
-      }
+    }
+  }
 
-      Settings.Section(label: { Text("Size", tableName: "StorageSettings") }) {
-        HStack {
-          TextField("", value: $size, formatter: sizeFormatter)
-            .frame(width: 80)
-            .help(Text("SizeTooltip", tableName: "StorageSettings"))
-          Stepper("", value: $size, in: 1...999)
-            .labelsHidden()
-          Text(storageSize)
-            .controlSize(.small)
-            .foregroundStyle(.gray)
-            .help(Text("CurrentSizeTooltip", tableName: "StorageSettings"))
-            .onAppear {
-              storageSize = Storage.shared.size
-            }
-        }
-      }
-
-      Settings.Section(label: { Text("Retention", tableName: "StorageSettings") }) {
-        Text("RetentionDescription", tableName: "StorageSettings")
+  private var legacySizeSection: Settings.Section {
+    Settings.Section(label: { Text("Size", tableName: "StorageSettings") }) {
+      HStack {
+        TextField("", value: $size, formatter: sizeFormatter)
+          .frame(width: 80)
+          .help(Text("SizeTooltip", tableName: "StorageSettings"))
+        Stepper("", value: $size, in: 1...999).labelsHidden()
+        Text(Storage.shared.size)
           .controlSize(.small)
-          .foregroundStyle(.gray)
-
-        retentionPicker("Plain text", selection: $plainTextRetention)
-        retentionPicker("Rich text & web content", selection: $richTextAndWebContentRetention)
-        retentionPicker("Images", selection: $imageRetention)
-        retentionPicker("Files", selection: $fileRetention)
-        retentionPicker("Other / unknown binary", selection: $otherUnknownBinaryRetention)
-
-        HStack {
-          Text("ArchiveMaximumItemCount", tableName: "StorageSettings")
-          TextField("", value: $archiveMaximumItemCount, formatter: archiveCountFormatter)
-            .frame(width: 80)
-            .help(Text("ArchiveMaximumItemCountTooltip", tableName: "StorageSettings"))
-          Stepper("", value: $archiveMaximumItemCount, in: 0...999_999)
-            .labelsHidden()
-        }
-
-        VStack(alignment: .leading) {
-          Button(action: applyPrivacyFriendlyPreset) {
-            Text("PrivacyFriendlyPreset", tableName: "StorageSettings")
-          }
-          Button(action: applyTextForeverNonTextSevenDaysPreset) {
-            Text("TextForeverNonTextSevenDaysPreset", tableName: "StorageSettings")
-          }
-        }
-        .help(Text("RetentionPresetTooltip", tableName: "StorageSettings"))
+          .foregroundStyle(.secondary)
+          .help(Text("CurrentSizeTooltip", tableName: "StorageSettings"))
       }
+    }
+  }
 
-      Settings.Section(label: { Text("SortBy", tableName: "StorageSettings") }) {
-        Picker("", selection: $sortBy) {
-          ForEach(Sorter.By.allCases) { mode in
-            Text(mode.description)
-          }
+  private var sortSection: Settings.Section {
+    Settings.Section(label: { Text("SortBy", tableName: "StorageSettings") }) {
+      Picker("", selection: $sortBy) {
+        ForEach(Sorter.By.allCases) { mode in
+          Text(mode.description)
         }
-        .labelsHidden()
-        .frame(width: 160, alignment: .leading)
-        .help(Text("SortByTooltip", tableName: "StorageSettings"))
       }
+      .labelsHidden()
+      .frame(width: 160, alignment: .leading)
+      .help(Text("SortByTooltip", tableName: "StorageSettings"))
+    }
+  }
+
+  private func archiveUsageSection(store: ArchivePopupHistoryStore) -> Settings.Section {
+    Settings.Section(label: { Text("Archive", tableName: "StorageSettings") }) {
+      HStack {
+        if let archiveUsage {
+          let bytes = ByteCountFormatter.string(fromByteCount: archiveUsage.totalBytes, countStyle: .file)
+          Text(String.localizedStringWithFormat(
+            NSLocalizedString("Items: %ld · %@ on disk", tableName: "StorageSettings", comment: "Item count and file size"),
+            archiveUsage.itemCount, bytes
+          ))
+        } else if usageUnavailable {
+          Text("Storage usage unavailable", tableName: "StorageSettings")
+        } else {
+          ProgressView().controlSize(.small)
+        }
+        Button { usageRevision += 1 } label: {
+          Label { Text("Refresh archive usage", tableName: "StorageSettings") } icon: { Image(systemName: "arrow.clockwise") }
+        }
+        .labelStyle(.iconOnly)
+        .help(Text("Refresh archive usage", tableName: "StorageSettings"))
+      }
+      .task(id: usageRevision) {
+        do {
+          let usage = try await store.storageUsage()
+          try Task.checkCancellation()
+          archiveUsage = usage
+          usageUnavailable = false
+        } catch {
+          guard !Task.isCancelled else { return }
+          archiveUsage = nil
+          usageUnavailable = true
+        }
+      }
+    }
+  }
+
+  private var archiveRetentionSection: Settings.Section {
+    Settings.Section(label: { Text("Retention", tableName: "StorageSettings") }) {
+      Text("Limits apply to unpinned items. Pinned items are kept until you delete them.", tableName: "StorageSettings")
+        .controlSize(.small)
+        .foregroundStyle(.secondary)
+      retentionPicker("Plain text", selection: $plainTextRetention)
+      retentionPicker("Rich text & web content", selection: $richTextAndWebContentRetention)
+      retentionPicker("Images", selection: $imageRetention)
+      retentionPicker("Files", selection: $fileRetention)
+      retentionPicker("Other / unknown binary", selection: $otherUnknownBinaryRetention)
+
+      HStack {
+        Text("Unpinned item limit:", tableName: "StorageSettings")
+        TextField("", value: $archiveMaximumItemCount, formatter: archiveCountFormatter)
+          .frame(width: 80)
+          .help(Text("ArchiveMaximumItemCountTooltip", tableName: "StorageSettings"))
+        Stepper("", value: $archiveMaximumItemCount, in: 0...999_999)
+          .labelsHidden()
+        if archiveMaximumItemCount == 0 { Text("Unlimited", tableName: "StorageSettings") }
+      }
+      VStack(alignment: .leading) {
+        Button(action: applyPrivacyFriendlyPreset) {
+          Text("PrivacyFriendlyPreset", tableName: "StorageSettings")
+        }
+        Button(action: applyTextForeverNonTextSevenDaysPreset) {
+          Text("TextForeverNonTextSevenDaysPreset", tableName: "StorageSettings")
+        }
+      }
+      .help(Text("RetentionPresetTooltip", tableName: "StorageSettings"))
     }
   }
 

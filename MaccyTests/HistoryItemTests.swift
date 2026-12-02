@@ -409,7 +409,7 @@ class PopupHistoryStoreSeamTests: XCTestCase {
     XCTAssertEqual(popupStore.loadedRecentLimits, [2])
     XCTAssertEqual(popupStore.materializedRowIDs, rows.map(\.id))
     XCTAssertFalse(legacyStore.didLoadAll)
-    XCTAssertEqual(history.items.map(\.item.title), ["newer", "older"])
+    XCTAssertEqual(history.items.map(\.title), ["newer", "older"])
   }
 
   func testHistoryLoadKeepsHealthyRowsWhenOneRowCannotMaterialize() async throws {
@@ -423,7 +423,7 @@ class PopupHistoryStoreSeamTests: XCTestCase {
     try await history.load()
 
     XCTAssertEqual(popupStore.materializedRowIDs, rows.map(\.id))
-    XCTAssertEqual(history.items.map(\.item.title), ["healthy"])
+    XCTAssertEqual(history.items.map(\.title), ["healthy"])
   }
 
   func testAvailablePinsReturnsAllSupportedPinsWhenStoreIsEmpty() {
@@ -471,7 +471,7 @@ class PopupHistoryStoreSeamTests: XCTestCase {
     XCTAssertTrue(loaded)
     XCTAssertEqual(popupStore.loadedMoreRecentLimits, [2])
     XCTAssertEqual(popupStore.loadedMoreRecentCursors, [cursor])
-    XCTAssertEqual(history.items.map(\.item.title), ["newest", "middle", "oldest"])
+    XCTAssertEqual(history.items.map(\.title), ["newest", "middle", "oldest"])
     XCTAssertFalse(legacyStore.didLoadAll)
   }
 
@@ -518,8 +518,8 @@ class PopupHistoryStoreSeamTests: XCTestCase {
     try await Task.sleep(nanoseconds: 400_000_000)
 
     XCTAssertEqual(popupStore.searchRequests.map(\.query), ["needle"])
-    XCTAssertEqual(history.items.map(\.item.title), ["needle result"])
-    XCTAssertEqual(history.all.map(\.item.title), ["cached"])
+    XCTAssertEqual(history.items.map(\.title), ["needle result"])
+    XCTAssertEqual(history.all.map(\.title), ["cached"])
     XCTAssertEqual(history.searchStatus, .succeeded)
     try await Task.sleep(for: SearchStatus.successVisibilityDuration + .milliseconds(200))
     XCTAssertEqual(history.searchStatus, .idle)
@@ -564,7 +564,7 @@ class PopupHistoryStoreSeamTests: XCTestCase {
     try await Task.sleep(nanoseconds: 700_000_000)
 
     XCTAssertEqual(popupStore.searchRequests.map(\.query), ["old", "new"])
-    XCTAssertEqual(history.items.map(\.item.title), ["new result"])
+    XCTAssertEqual(history.items.map(\.title), ["new result"])
     XCTAssertEqual(history.searchStatus, .succeeded)
   }
 
@@ -607,19 +607,11 @@ extension PopupHistoryStoreSeamTests {
     let savedFormatting = Defaults[.removeFormattingByDefault]
     Defaults[.pasteByDefault] = false
     Defaults[.removeFormattingByDefault] = true
-    let board = NSPasteboard.general
-    let previous: [NSPasteboardItem] = board.pasteboardItems?.map { source in
-      let copy = NSPasteboardItem()
-      for type in source.types {
-        if let data = source.data(forType: type) { copy.setData(data, forType: type) }
-      }
-      return copy
-    } ?? []
+    let board = Clipboard.defaultPasteboard
     defer {
       Defaults[.pasteByDefault] = savedPaste
       Defaults[.removeFormattingByDefault] = savedFormatting
       board.clearContents()
-      board.writeObjects(previous)
     }
     let value = "synthetic formatted copy"
     let rtf = try XCTUnwrap(NSAttributedString(string: value).rtf(
@@ -640,21 +632,23 @@ extension PopupHistoryStoreSeamTests {
     XCTAssertEqual(board.data(forType: .rtf), rtf)
   }
 
-  func testHistoryCancelSearchDuringDebounceKeepsPreviousResults() async throws {
+  func testHistoryCancelSearchDropsThrottledQueryAndRestoresRecents() async throws {
     let cached = historyItem("cached", lastCopiedAt: 1)
     popupStore.page = PopupHistoryPage(pinnedRows: [], recentRows: [PopupHistoryRow(legacyItem: cached)])
     let history = History(historyStore: legacyStore, popupHistoryStore: popupStore)
     try await history.load()
 
+    history.searchQuery = "first"
     history.searchQuery = "pending"
     XCTAssertTrue(history.cancelSearch())
-    try await Task.sleep(for: .milliseconds(400))
-
-    XCTAssertTrue(popupStore.searchRequests.isEmpty)
-    XCTAssertEqual(history.items.map(\.item.title), ["cached"])
-    XCTAssertEqual(history.searchQuery, "pending")
+    XCTAssertEqual(history.searchQuery, "")
     XCTAssertEqual(history.searchStatus, .idle)
+    XCTAssertEqual(history.items.map(\.title), ["cached"])
     XCTAssertFalse(history.cancelSearch())
+
+    try await Task.sleep(for: .milliseconds(400))
+    XCTAssertTrue(popupStore.searchRequests.isEmpty)
+    XCTAssertEqual(history.items.map(\.title), ["cached"])
   }
 
   func testHistoryKeepsNavigationDuringSearchAndRejectsCancelledResponse() async throws {
@@ -679,9 +673,12 @@ extension PopupHistoryStoreSeamTests {
     XCTAssertEqual(history.items, previousItems)
 
     XCTAssertTrue(history.cancelSearch())
+    XCTAssertEqual(history.searchQuery, "")
+    XCTAssertEqual(history.items, previousItems)
+    XCTAssertEqual(history.searchStatus, .idle)
+
     try await Task.sleep(for: .milliseconds(100))
     XCTAssertEqual(history.items, previousItems)
-    XCTAssertEqual(navigator.leadSelection, previousItems[1].id)
     XCTAssertEqual(history.searchStatus, .idle)
   }
 
@@ -695,7 +692,7 @@ extension PopupHistoryStoreSeamTests {
     history.delete(history.items.first)
 
     XCTAssertEqual(popupStore.deletedRowIDs, [row.id])
-    XCTAssertEqual(history.items.map(\.item.title), [])
+    XCTAssertEqual(history.items.map(\.title), [])
   }
 
   func testHistoryTogglePinUsesPopupStoreRowMutation() async throws {
@@ -710,9 +707,9 @@ extension PopupHistoryStoreSeamTests {
     history.togglePin(decorator)
 
     XCTAssertEqual(popupStore.pinnedRows.map(\.id), [row.id])
-    XCTAssertEqual(popupStore.pinnedRows.first?.pin, decorator.item.pin)
-    XCTAssertNotNil(decorator.item.pin)
-    XCTAssertNotEqual(decorator.item.pin, "b")
+    XCTAssertEqual(popupStore.pinnedRows.first?.pin, decorator.pin)
+    XCTAssertNotNil(decorator.pin)
+    XCTAssertNotEqual(decorator.pin, "b")
   }
 
   func testHistoryClearUsesPopupStoreUnpinnedMutationAndPreservesPinnedRows() async throws {
@@ -730,7 +727,7 @@ extension PopupHistoryStoreSeamTests {
 
     XCTAssertEqual(popupStore.deleteUnpinnedCallCount, 1)
     XCTAssertFalse(legacyStore.didDeleteUnpinned)
-    XCTAssertEqual(history.items.map(\.item.title), ["pinned"])
+    XCTAssertEqual(history.items.map(\.title), ["pinned"])
     XCTAssertFalse(history.hasMoreRecentRows)
   }
 
@@ -913,31 +910,23 @@ class DuplicateCandidateLookupTests: XCTestCase {
 
     XCTAssertTrue(store.didLoadDuplicateCandidates)
     XCTAssertEqual(history.items, [added])
-    XCTAssertEqual(added.item.numberOfCopies, 4)
-    XCTAssertEqual(added.item.title, "Existing title")
-    XCTAssertEqual(added.item.application, "Xcode.app")
+    XCTAssertEqual(added.numberOfCopies, 4)
+    XCTAssertEqual(added.title, "Existing title")
+    XCTAssertEqual(added.item?.application, "Xcode.app")
   }
 
   func testDuplicateCandidateCleansPreviewResourcesBeforeStorageDeletion() {
     let existing = historyItem("foo")
     let removedDecorator = history.add(existing)
-    let thumbnailTask = Task<(), Error> { try await Task.sleep(for: .seconds(60)) }
-    let previewTask = Task<(), Error> { try await Task.sleep(for: .seconds(60)) }
-    removedDecorator.thumbnailImageGenerationTask = thumbnailTask
-    removedDecorator.previewImageGenerationTask = previewTask
     removedDecorator.thumbnailImage = NSImage(size: NSSize(width: 1, height: 1))
     removedDecorator.previewImage = NSImage(size: NSSize(width: 1, height: 1))
     store.duplicateCandidates = [existing]
 
     var deletedExpectedItem = false
-    var tasksCancelledBeforeDeletion = false
     var resourcesReleasedBeforeDeletion = false
     store.onDelete = { deletedItem in
       deletedExpectedItem = deletedItem === existing
-      tasksCancelledBeforeDeletion = thumbnailTask.isCancelled && previewTask.isCancelled
       resourcesReleasedBeforeDeletion =
-        removedDecorator.thumbnailImageGenerationTask == nil &&
-        removedDecorator.previewImageGenerationTask == nil &&
         removedDecorator.thumbnailImage == nil &&
         removedDecorator.previewImage == nil
     }
@@ -945,7 +934,6 @@ class DuplicateCandidateLookupTests: XCTestCase {
     history.add(historyItem("foo"))
 
     XCTAssertTrue(deletedExpectedItem)
-    XCTAssertTrue(tasksCancelledBeforeDeletion)
     XCTAssertTrue(resourcesReleasedBeforeDeletion)
     XCTAssertFalse(history.items.contains(removedDecorator))
   }
@@ -962,7 +950,7 @@ class DuplicateCandidateLookupTests: XCTestCase {
     let added = history.add(incoming)
 
     XCTAssertEqual(history.items, [added])
-    XCTAssertEqual(Set(added.item.contents), Set(supersetContents))
+    XCTAssertEqual(Set(added.item?.contents ?? []), Set(supersetContents))
   }
 
   func testModifiedPasteboardMarkerKeepsModifiedContentsInsteadOfMergingOriginalSessionItem() {
@@ -976,7 +964,7 @@ class DuplicateCandidateLookupTests: XCTestCase {
     let added = history.add(modifiedItem)
 
     XCTAssertEqual(history.items, [added])
-    XCTAssertEqual(added.item.text, "bar")
+    XCTAssertEqual(added.item?.text, "bar")
   }
 
   private func historyItem(_ value: String) -> HistoryItem {

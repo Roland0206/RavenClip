@@ -1,4 +1,5 @@
 import AppKit
+import Defaults
 import Foundation
 import Observation
 
@@ -9,23 +10,15 @@ struct ArchiveModePage: Equatable {
 
 @MainActor
 protocol ArchiveBrowsingStore {
-  func loadInitialPage(limit: Int) throws -> ArchiveModePage
-  func loadMoreRecentRows(after cursor: PopupHistoryPageCursor, limit: Int) throws -> PopupHistoryRecentPage
+  func loadInitialPage(limit: Int, contentFilter: ArchiveContentFilter) throws -> ArchiveModePage
+  func loadMoreRecentRows(
+    after cursor: PopupHistoryPageCursor, limit: Int, contentFilter: ArchiveContentFilter
+  ) throws -> PopupHistoryRecentPage
   func search(_ request: ArchiveSearchRequest) async throws -> PopupHistorySearchPage
-  func materialize(_ row: PopupHistoryRow) throws -> HistoryItem
+  func materializeForPreview(_ row: PopupHistoryRow) async throws -> HistoryItem
   func assignedPins() throws -> Set<String>
   func delete(_ row: PopupHistoryRow) throws
   func setPin(_ row: PopupHistoryRow, pin: String?) throws
-}
-
-extension ArchivePopupHistoryStore: ArchiveBrowsingStore {
-  func loadInitialPage(limit: Int) throws -> ArchiveModePage {
-    let page = try loadInitialRows(recentLimit: limit)
-    return ArchiveModePage(
-      rows: page.pinnedRows + page.recentRows,
-      nextRecentCursor: page.nextRecentCursor
-    )
-  }
 }
 
 @MainActor
@@ -39,28 +32,48 @@ final class ArchiveModeViewModel {
     case failed(String)
   }
 
+  struct SearchInputs: Equatable {
+    let query: String
+    let contentFilter: ArchiveContentFilter
+  }
+
   var query = "" {
     didSet {
-      cancelSearch()
-      searchRevision = UUID()
-      nextSearchOffset = nil
-      setSearchStatus(isSearching ? .searching : .idle)
+      guard query != oldValue else { return }
+      invalidatePageRequests()
     }
   }
+  var contentFilter: ArchiveContentFilter = .all {
+    didSet {
+      guard contentFilter != oldValue else { return }
+      invalidatePageRequests()
+      rows = []
+      selectedRowID = nil
+      state = .loading
+    }
+  }
+  var searchInputs: SearchInputs { SearchInputs(query: query, contentFilter: contentFilter) }
   var searchStatus: SearchStatus = .idle
   private(set) var searchRevision = UUID()
   var rows: [PopupHistoryRow] = []
   var selectedRowID: String? {
     didSet {
       guard selectedRowID != oldValue else { return }
+      previewLoadTask?.cancel()
+      previewLoadID = UUID()
+      selectionRevision = UUID()
+      previewLoadTask = nil
+      isLoadingPreview = false
+      previewError = nil
       selectedItem = nil
-      selectedPreviewRowID = nil
     }
   }
   var selectedItem: HistoryItemDecorator?
   var state: State = .idle
   var isLoadingNextPage = false
   var isLoadingPreview = false
+  private(set) var previewError: String?
+  private(set) var isPerformingAction = false
 
   var hasMore: Bool {
     if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -75,7 +88,7 @@ final class ArchiveModeViewModel {
   }
 
   var canActOnSelection: Bool {
-    selectedRow != nil && !isLoadingPreview
+    selectedRow != nil && !isPerformingAction
   }
 
   var isSearching: Bool {
@@ -83,34 +96,40 @@ final class ArchiveModeViewModel {
   }
 
   var modeTitle: String {
-    isSearching ? "Search results" : "Recent archive"
+    isSearching ? "Search results" : "Archived items"
   }
 
   var emptyStateTitle: String {
-    isSearching ? "No matches" : "Archive is empty"
+    if isSearching { return "No matches" }
+    return contentFilter == .all ? "Archive is empty" : "No items of this type"
   }
 
   var emptyStateDescription: String {
-    isSearching ? "Try another search term." : "Copied items will appear here when archive storage is enabled."
+    if isSearching { return "Try another search term or item type." }
+    return contentFilter == .all ? "Copied items will appear here." : "Try another item type."
   }
 
   @ObservationIgnored private let store: (any ArchiveBrowsingStore)?
   @ObservationIgnored private let pageSize: Int
-  @ObservationIgnored private var nextRecentCursor: PopupHistoryPageCursor?
-  @ObservationIgnored private var nextSearchOffset: Int?
-  @ObservationIgnored private var selectedPreviewRowID: String?
+  @ObservationIgnored private let pasteTarget: @MainActor () -> NSRunningApplication?
+  private var nextRecentCursor: PopupHistoryPageCursor?
+  private var nextSearchOffset: Int?
+  @ObservationIgnored private var previewLoadTask: Task<Void, Never>?
+  @ObservationIgnored private var previewLoadID = UUID()
+  @ObservationIgnored private var selectionRevision = UUID()
   @ObservationIgnored private var searchStatusResetTask: Task<Void, Never>?
   @ObservationIgnored private var pageLoadTask: Task<Void, Never>?
   @ObservationIgnored private var pageLoadID = UUID()
 
   init(
     store: (any ArchiveBrowsingStore)? = ArchiveDatabaseBootstrap.archiveBrowsingStoreIfEnabled(),
-    pageSize: Int = 50
+    pageSize: Int = 50,
+    pasteTarget: @escaping @MainActor () -> NSRunningApplication? = { nil }
   ) {
     self.store = store
     self.pageSize = pageSize
+    self.pasteTarget = pasteTarget
   }
-
 }
 
 extension ArchiveModeViewModel {
@@ -134,6 +153,14 @@ extension ArchiveModeViewModel {
     state = rows.isEmpty ? .idle : .loaded
     setSearchStatus(.idle)
     return true
+  }
+
+  private func invalidatePageRequests() {
+    cancelSearch()
+    searchRevision = UUID()
+    nextRecentCursor = nil
+    nextSearchOffset = nil
+    setSearchStatus(isSearching ? .searching : .idle)
   }
 
   func moveSelection(by offset: Int) {
@@ -196,33 +223,62 @@ extension ArchiveModeViewModel {
   }
 
   func loadSelectedPreview() async {
-    guard let row = selectedRow, let store else {
-      selectedItem = nil
-      return
-    }
-
+    guard let row = selectedRow, let store, !Task.isCancelled else { return }
+    previewLoadTask?.cancel()
+    let loadID = UUID()
+    previewLoadID = loadID
     isLoadingPreview = true
-    defer { isLoadingPreview = false }
+    previewError = nil
 
-    do {
-      try Task.checkCancellation()
-      let item = try store.materialize(row)
-      try Task.checkCancellation()
-      guard selectedRow?.id == row.id else { return }
-      selectedPreviewRowID = row.id
-      selectedItem = HistoryItemDecorator(item)
-    } catch is CancellationError {
-      return
-    } catch {
-      state = .failed(error.localizedDescription)
+    let task = Task {
+      defer {
+        if previewLoadID == loadID { isLoadingPreview = false }
+      }
+      do {
+        try Task.checkCancellation()
+        let item = try await store.materializeForPreview(row)
+        try Task.checkCancellation()
+        guard previewLoadID == loadID else { return }
+        selectedItem = HistoryItemDecorator(item)
+      } catch {
+        guard !Task.isCancelled, previewLoadID == loadID else { return }
+        previewError = error.localizedDescription
+      }
     }
+    previewLoadTask = task
+    await withTaskCancellationHandler {
+      await task.value
+    } onCancel: {
+      task.cancel()
+    }
+    if previewLoadID == loadID { previewLoadTask = nil }
   }
 
-  func copySelected(paste: Bool = false) async {
-    guard let item = try? materializedSelectedItem() else { return }
-    Clipboard.shared.copy(item)
-    if paste {
-      Clipboard.shared.paste()
+  func performPrimaryAction() async {
+    await copySelected(paste: Defaults[.pasteByDefault], removeFormatting: Defaults[.removeFormattingByDefault])
+  }
+
+  func copySelected(paste: Bool = false, removeFormatting: Bool = false) async {
+    guard canActOnSelection, let row = selectedRow, let store else { return }
+    isPerformingAction = true
+    defer { isPerformingAction = false }
+    let revision = selectionRevision
+    let target = paste ? pasteTarget() : nil
+
+    do {
+      let item: HistoryItem
+      if let previewItem = selectedItem?.item {
+        item = previewItem
+      } else {
+        item = try await store.materializeForPreview(row)
+      }
+      try Task.checkCancellation()
+      guard selectionRevision == revision else { return }
+      Clipboard.shared.copy(item, removeFormatting: removeFormatting)
+      if paste { await Clipboard.shared.paste(to: target) }
+    } catch {
+      guard !Task.isCancelled, selectionRevision == revision else { return }
+      previewError = error.localizedDescription
     }
   }
 
@@ -278,7 +334,7 @@ extension ArchiveModeViewModel {
   }
 
   private func loadInitialRecentPage(store: any ArchiveBrowsingStore) throws {
-    let page = try store.loadInitialPage(limit: pageSize)
+    let page = try store.loadInitialPage(limit: pageSize, contentFilter: contentFilter)
     rows = page.rows
     nextRecentCursor = page.nextRecentCursor
     nextSearchOffset = nil
@@ -298,7 +354,7 @@ extension ArchiveModeViewModel {
 
   private func loadNextRecentPage(store: any ArchiveBrowsingStore) throws {
     guard let nextRecentCursor else { return }
-    let page = try store.loadMoreRecentRows(after: nextRecentCursor, limit: pageSize)
+    let page = try store.loadMoreRecentRows(after: nextRecentCursor, limit: pageSize, contentFilter: contentFilter)
     appendRows(page.rows)
     self.nextRecentCursor = page.nextCursor
   }
@@ -316,7 +372,7 @@ extension ArchiveModeViewModel {
   }
 
   private func searchRequest(query: String, offset: Int) -> ArchiveSearchRequest {
-    ArchiveSearchRequest(query: query, mode: .mixed, limit: pageSize, offset: offset)
+    ArchiveSearchRequest(query: query, mode: .mixed, limit: pageSize, offset: offset, contentFilter: contentFilter)
   }
 
   private func appendRows(_ newRows: [PopupHistoryRow]) {
@@ -328,14 +384,6 @@ extension ArchiveModeViewModel {
     if selectedRow == nil {
       selectedRowID = rows.first?.id
     }
-  }
-
-  private func materializedSelectedItem() throws -> HistoryItem? {
-    guard let row = selectedRow, let store else { return nil }
-    if let selectedItem, selectedPreviewRowID == row.id {
-      return selectedItem.item
-    }
-    return try store.materialize(row)
   }
 
   private func remove(row: PopupHistoryRow) {

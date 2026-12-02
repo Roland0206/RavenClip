@@ -45,12 +45,12 @@ class HistoryTests: XCTestCase {
     history.add(third)
 
     XCTAssertEqual(history.items, [firstDecorator, secondDecorator])
-    XCTAssertTrue(history.items[0].item.lastCopiedAt > history.items[0].item.firstCopiedAt)
+    XCTAssertTrue(history.items[0].lastCopiedAt > history.items[0].firstCopiedAt)
     // TODO: This works in reality but fails in tests?!
-    // XCTAssertEqual(history.items[0].item.numberOfCopies, 2)
-    XCTAssertEqual(history.items[0].item.pin, "f")
-    XCTAssertEqual(history.items[0].item.title, "xyz")
-    XCTAssertEqual(history.items[0].item.application, "iTerm.app")
+    // XCTAssertEqual(history.items[0].numberOfCopies, 2)
+    XCTAssertEqual(history.items[0].pin, "f")
+    XCTAssertEqual(history.items[0].title, "xyz")
+    XCTAssertEqual(history.items[0].item?.application, "iTerm.app")
   }
 
   func testAddingItemThatIsSupersededByExisting() {
@@ -85,7 +85,7 @@ class HistoryTests: XCTestCase {
     let second = history.add(secondItem)
 
     XCTAssertEqual(history.items, [second])
-    XCTAssertEqual(Set(history.items[0].item.contents), Set(firstContents))
+    XCTAssertEqual(Set(history.items[0].item?.contents ?? []), Set(firstContents))
   }
 
   func testAddingItemWithDifferentModifiedType() {
@@ -120,7 +120,7 @@ class HistoryTests: XCTestCase {
     let second = history.add(secondItem)
 
     XCTAssertEqual(history.items, [second])
-    XCTAssertEqual(Set(history.items[0].item.contents), Set(firstContents))
+    XCTAssertEqual(Set(history.items[0].item?.contents ?? []), Set(firstContents))
   }
 
   func testAddingItemFromMaccy() {
@@ -153,8 +153,8 @@ class HistoryTests: XCTestCase {
     let secondDecorator = history.add(second)
 
     XCTAssertEqual(history.items, [secondDecorator])
-    XCTAssertEqual(history.items[0].item.application, "Xcode.app")
-    XCTAssertEqual(Set(history.items[0].item.contents), Set(firstContents))
+    XCTAssertEqual(history.items[0].item?.application, "Xcode.app")
+    XCTAssertEqual(Set(history.items[0].item?.contents ?? []), Set(firstContents))
   }
 
   func testModifiedAfterCopying() {
@@ -247,5 +247,94 @@ class HistoryTests: XCTestCase {
     item.title = item.generateTitle()
 
     return item
+  }
+}
+
+@MainActor
+final class PopupSearchSchedulingTests: XCTestCase {
+  func testThrottlerRunsFirstAndPostIdleWorkImmediatelyAndKeepsLatestPendingInput() async throws {
+    let throttler = Throttler(minimumDelay: 0.2)
+    let pending = expectation(description: "Latest pending input runs")
+    var executed: [String] = []
+
+    throttler.throttle { executed.append("first") }
+    XCTAssertEqual(executed, ["first"])
+    throttler.throttle { executed.append("superseded") }
+    throttler.throttle {
+      executed.append("latest")
+      pending.fulfill()
+    }
+    XCTAssertEqual(executed, ["first"])
+
+    await fulfillment(of: [pending], timeout: 2)
+    XCTAssertEqual(executed, ["first", "latest"])
+    try await Task.sleep(for: .milliseconds(250))
+    throttler.throttle { executed.append("post-idle") }
+    XCTAssertEqual(executed, ["first", "latest", "post-idle"])
+  }
+
+  func testThrottlerCancelDropsPendingWorkAndResetsCooldown() async throws {
+    let throttler = Throttler(minimumDelay: 0.2)
+    var executed: [String] = []
+
+    throttler.throttle { executed.append("first") }
+    throttler.throttle { executed.append("cancelled") }
+    throttler.cancel()
+    throttler.throttle { executed.append("new") }
+    XCTAssertEqual(executed, ["first", "new"])
+    try await Task.sleep(for: .milliseconds(300))
+    XCTAssertEqual(executed, ["first", "new"])
+  }
+
+  func testClearingSearchImmediatelyCancelsLatestPendingQuery() async throws {
+    let history = makeHistory(with: ["first", "latest"])
+    history.searchQuery = "first"
+    history.searchQuery = "latest"
+    XCTAssertEqual(history.searchStatus, .searching)
+    history.searchQuery = ""
+
+    XCTAssertEqual(history.searchStatus, .idle)
+    XCTAssertEqual(history.items, history.all)
+    try await Task.sleep(for: .milliseconds(300))
+    XCTAssertEqual(history.searchStatus, .idle)
+    XCTAssertEqual(history.items, history.all)
+  }
+
+  func testCancelSearchUsedByEscapeClearsNonemptyQueryBeforeAllowingClose() async throws {
+    let savedSearchMode = Defaults[.searchMode]
+    Defaults[.searchMode] = .exact
+    defer { Defaults[.searchMode] = savedSearchMode }
+
+    let history = makeHistory(with: ["keep", "unique search needle"])
+    history.searchQuery = "needle"
+    let deadline = ContinuousClock.now + .seconds(2)
+    while history.searchStatus == .searching && ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    XCTAssertEqual(history.searchStatus, .succeeded)
+    XCTAssertEqual(history.items.map(\.title), ["unique search needle"])
+
+    XCTAssertTrue(history.cancelSearch())
+    XCTAssertEqual(history.searchQuery, "")
+    XCTAssertEqual(history.searchStatus, .idle)
+    XCTAssertEqual(history.items, history.all)
+    XCTAssertTrue(history.items.allSatisfy { $0.attributedTitle == nil })
+    XCTAssertFalse(history.cancelSearch())
+  }
+
+  private func makeHistory(with titles: [String]) -> History {
+    let legacyStore = SwiftDataHistoryStore()
+    let popupStore = SwiftDataPopupHistoryStore(historyStore: legacyStore)
+    let history = History(historyStore: legacyStore, popupHistoryStore: popupStore)
+    history.all = titles.map { title in
+      let item = HistoryItem(contents: [HistoryItemContent(
+        type: NSPasteboard.PasteboardType.string.rawValue,
+        value: Data(title.utf8)
+      )])
+      item.title = title
+      return HistoryItemDecorator(item)
+    }
+    history.items = history.all
+    return history
   }
 }

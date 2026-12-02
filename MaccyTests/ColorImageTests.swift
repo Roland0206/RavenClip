@@ -52,7 +52,7 @@ class ColorImageTests: XCTestCase {
     XCTAssertEqual(generationCount, 1)
   }
 
-  func testDisabledColorSwatchesAvoidParsingAndPrewarming() {
+  func testDisabledColorSwatchesAvoidParsing() {
     Defaults[.showColorSwatches] = false
     var generationCount = 0
     let item = historyItemDecorator("#ff8942") { _ in
@@ -60,7 +60,6 @@ class ColorImageTests: XCTestCase {
       return NSImage(size: NSSize(width: 12, height: 12))
     }
 
-    item.prewarmPreviewContent()
     let image = item.accessoryImage(showColorSwatches: Defaults[.showColorSwatches])
 
     XCTAssertNil(image)

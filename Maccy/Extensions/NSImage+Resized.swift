@@ -72,6 +72,24 @@ extension NSImage {
     return CGImageSourceCreateThumbnailAtIndex(source, 0, options)
   }
 
+  // Preserve point size of Retina TIFFs without constructing a full-size NSImage.
+  static func thumbnailPointSize(data: Data, thumbnail: CGImage, limit: NSSize) -> NSSize {
+    let fallback = NSSize(width: thumbnail.width, height: thumbnail.height)
+    let options = [kCGImageSourceShouldCache: false] as CFDictionary
+    guard let source = CGImageSourceCreateWithData(data as CFData, options),
+          let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+          let pixelsWide = properties[kCGImagePropertyPixelWidth] as? CGFloat,
+          let pixelsHigh = properties[kCGImagePropertyPixelHeight] as? CGFloat else { return fallback }
+    let dpiX = properties[kCGImagePropertyDPIWidth] as? CGFloat ?? 72
+    let dpiY = properties[kCGImagePropertyDPIHeight] as? CGFloat ?? 72
+    guard dpiX > 0, dpiY > 0, pixelsWide > 0, pixelsHigh > 0 else { return fallback }
+    var width = pixelsWide * 72 / dpiX
+    var height = pixelsHigh * 72 / dpiY
+    if (5...8).contains(properties[kCGImagePropertyOrientation] as? Int ?? 1) { swap(&width, &height) }
+    let scale = min(1, limit.width / width, limit.height / height)
+    return NSSize(width: width * scale, height: height * scale)
+  }
+
   private static func thumbnailMaxPixelSize(source: CGImageSource, targetSize: NSSize) -> Int {
     guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
           let width = properties[kCGImagePropertyPixelWidth] as? CGFloat,

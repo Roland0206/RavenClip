@@ -3,7 +3,7 @@ import SwiftUI
 
 private struct HoverSelectionModifier: ViewModifier {
   @Environment(AppState.self) private var appState
-  var id: UUID
+  var id: String
 
   func body(content: Content) -> some View {
     content
@@ -43,7 +43,7 @@ private struct HoverSelectionModifier: ViewModifier {
 }
 
 extension View {
-  func hoverSelectionId(_ id: UUID) -> some View {
+  func hoverSelectionId(_ id: String) -> some View {
     modifier(HoverSelectionModifier(id: id))
   }
 }

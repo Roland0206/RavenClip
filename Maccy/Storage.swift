@@ -1,3 +1,4 @@
+import AppKit.NSPasteboard
 import Foundation
 import SwiftData
 
@@ -5,6 +6,7 @@ struct PopupHistoryRowContent: Equatable {
   let type: String
   let size: Int
   let hasPayload: Bool
+  var isJPEGFileURL: Bool? = nil
 }
 
 struct PopupHistoryRow: Equatable, Identifiable {
@@ -17,38 +19,62 @@ struct PopupHistoryRow: Equatable, Identifiable {
   let source: Source
   let title: String
   let applicationBundleIdentifier: String?
+  let sourceAppName: String?
   let firstCopiedAt: Date
   let lastCopiedAt: Date
   let numberOfCopies: Int
-  let pin: String?
+  var pin: String?
+  let archiveRecentCursor: ArchiveRecentPageCursor?
   let contents: [PopupHistoryRowContent]
   private let legacyItem: HistoryItem?
-  private let archiveItem: ArchiveItemSnapshot?
 
   var isPinned: Bool { pin != nil }
+  var isUniversalClipboard: Bool { hasContent(.universalClipboard) }
+  var imageContent: PopupHistoryRowContent? {
+    contents.first { $0.hasPayload && Self.imageTypes.contains(.init($0.type)) }
+  }
+  // Handoff also represents an image as a JPEG file URL, with no image UTI.
+  var handoffFileURL: PopupHistoryRowContent? {
+    guard isUniversalClipboard, ![.html, .rtf, .string].contains(where: hasContent) else { return nil }
+    return contents.first { $0.type == NSPasteboard.PasteboardType.fileURL.rawValue && $0.hasPayload }
+  }
+
+  var mayHaveHandoffImage: Bool {
+    handoffFileURL.map { $0.isJPEGFileURL != false } ?? false
+  }
+
+  static let imageTypes: Set<NSPasteboard.PasteboardType> = [.tiff, .png, .jpeg, .heic]
+
+  private func hasContent(_ type: NSPasteboard.PasteboardType) -> Bool {
+    contents.contains { $0.type == type.rawValue && $0.hasPayload }
+  }
 
   static func == (lhs: PopupHistoryRow, rhs: PopupHistoryRow) -> Bool {
     lhs.id == rhs.id &&
       lhs.source == rhs.source &&
       lhs.title == rhs.title &&
       lhs.applicationBundleIdentifier == rhs.applicationBundleIdentifier &&
+      lhs.sourceAppName == rhs.sourceAppName &&
       lhs.firstCopiedAt == rhs.firstCopiedAt &&
       lhs.lastCopiedAt == rhs.lastCopiedAt &&
       lhs.numberOfCopies == rhs.numberOfCopies &&
       lhs.pin == rhs.pin &&
+      lhs.archiveRecentCursor == rhs.archiveRecentCursor &&
       lhs.contents == rhs.contents
   }
 
   init(legacyItem item: HistoryItem) {
     let objectID = ObjectIdentifier(item)
-    id = "legacy-\(objectID.hashValue)"
+    id = "legacy-\(objectID)"
     source = .legacy(objectID)
     title = item.title
     applicationBundleIdentifier = item.application
+    sourceAppName = nil
     firstCopiedAt = item.firstCopiedAt
     lastCopiedAt = item.lastCopiedAt
     numberOfCopies = item.numberOfCopies
     pin = item.pin
+    archiveRecentCursor = nil
     contents = item.contents.map { content in
       PopupHistoryRowContent(
         type: content.type,
@@ -57,7 +83,6 @@ struct PopupHistoryRow: Equatable, Identifiable {
       )
     }
     legacyItem = item
-    archiveItem = nil
   }
 
   init(archiveItem item: ArchiveItemSnapshot) {
@@ -65,28 +90,28 @@ struct PopupHistoryRow: Equatable, Identifiable {
     source = .archive(id: item.id)
     title = item.title ?? item.pinTitle ?? item.searchTitle ?? item.searchText ?? ""
     applicationBundleIdentifier = item.sourceAppBundleIdentifier
+    sourceAppName = item.sourceAppName
     firstCopiedAt = popupArchiveDateFormatter.date(from: item.firstSeenAt) ?? .distantPast
     lastCopiedAt = popupArchiveDateFormatter.date(from: item.lastSeenAt) ?? .distantPast
     numberOfCopies = item.changeCount
     pin = item.pinKey
+    archiveRecentCursor = ArchiveRecentPageCursor(lastCopiedAt: item.lastSeenAt, id: item.id)
     contents = item.representations.map { representation in
       PopupHistoryRowContent(
         type: representation.type,
         size: representation.size,
-        hasPayload: representation.hasPayload
+        hasPayload: true,
+        isJPEGFileURL: representation.isJPEGFileURL
       )
     }
     legacyItem = nil
-    archiveItem = item
   }
 
   func materializeLegacyItem() -> HistoryItem? {
     legacyItem
   }
 
-  func materializeArchiveItem() -> HistoryItem? {
-    guard let archiveItem else { return nil }
-
+  func materializeArchiveItem(_ archiveItem: ArchiveItemSnapshot) -> HistoryItem {
     let item = HistoryItem(contents: archiveItem.representations.map { representation in
       HistoryItemContent(type: representation.type, value: representation.value)
     })
@@ -173,7 +198,7 @@ extension ArchiveSearchHistoryStore {
 
 @MainActor
 protocol PopupHistoryWriteStore {
-  func upsert(_ item: HistoryItem, replacing row: PopupHistoryRow?) throws -> PopupHistoryWriteResult?
+  func upsert(_ item: HistoryItem, replacingArchiveItemID: Int64?) throws -> PopupHistoryWriteResult?
 }
 
 @MainActor
@@ -264,10 +289,19 @@ struct ArchivePopupHistoryStore: PopupHistoryStore, ArchiveSearchHistoryStore, P
     self.database = database
   }
 
+  nonisolated func storageUsage() async throws -> ArchiveStorageUsage {
+    try await database.storageUsage()
+  }
+
   @MainActor
   func loadInitialRows(recentLimit: Int) throws -> PopupHistoryPage {
-    let pinnedRows = try database.pinnedItems().map { PopupHistoryRow(archiveItem: $0) }
-    let recentPage = try database.firstRecentPage(limit: recentLimit)
+    try loadInitialRows(recentLimit: recentLimit, contentFilter: .all)
+  }
+
+  @MainActor
+  private func loadInitialRows(recentLimit: Int, contentFilter: ArchiveContentFilter) throws -> PopupHistoryPage {
+    let pinnedRows = try database.pinnedItems(contentFilter: contentFilter).map { PopupHistoryRow(archiveItem: $0) }
+    let recentPage = try database.firstRecentPage(limit: recentLimit, contentFilter: contentFilter)
     let recentRows = recentPage.items.map { PopupHistoryRow(archiveItem: $0) }
     return PopupHistoryPage(
       pinnedRows: pinnedRows,
@@ -278,11 +312,18 @@ struct ArchivePopupHistoryStore: PopupHistoryStore, ArchiveSearchHistoryStore, P
 
   @MainActor
   func loadMoreRecentRows(after cursor: PopupHistoryPageCursor, limit: Int) throws -> PopupHistoryRecentPage {
+    try loadMoreRecentRows(after: cursor, limit: limit, contentFilter: .all)
+  }
+
+  @MainActor
+  func loadMoreRecentRows(
+    after cursor: PopupHistoryPageCursor, limit: Int, contentFilter: ArchiveContentFilter
+  ) throws -> PopupHistoryRecentPage {
     guard case let .archive(archiveCursor) = cursor else {
       throw PopupHistoryStoreError.unsupportedRow("cursor")
     }
 
-    let page = try database.recentPage(after: archiveCursor, limit: limit)
+    let page = try database.recentPage(after: archiveCursor, limit: limit, contentFilter: contentFilter)
     return PopupHistoryRecentPage(
       rows: page.items.map { PopupHistoryRow(archiveItem: $0) },
       nextCursor: page.nextCursor.map(PopupHistoryPageCursor.archive)
@@ -296,11 +337,15 @@ struct ArchivePopupHistoryStore: PopupHistoryStore, ArchiveSearchHistoryStore, P
       throw PopupHistoryStoreError.unsupportedRow(row.id)
     }
 
-    guard let materializedItem = PopupHistoryRow(archiveItem: item).materializeArchiveItem() else {
-      throw PopupHistoryStoreError.unsupportedRow(row.id)
-    }
+    return PopupHistoryRow(archiveItem: item).materializeArchiveItem(item)
+  }
 
-    return materializedItem
+  @MainActor
+  func imageDataForThumbnail(_ row: PopupHistoryRow) async throws -> Data? {
+    guard case let .archive(id) = row.source else { throw PopupHistoryStoreError.unsupportedRow(row.id) }
+    guard let type = row.imageContent?.type ?? (row.mayHaveHandoffImage ? NSPasteboard.PasteboardType.fileURL.rawValue : nil)
+    else { return nil }
+    return try await database.imageDataForThumbnail(itemID: id, type: type)
   }
 
   @MainActor
@@ -326,9 +371,8 @@ struct ArchivePopupHistoryStore: PopupHistoryStore, ArchiveSearchHistoryStore, P
     var results: [(PopupHistoryRow, HistoryItem)] = []
     for row in rows {
       try Task.checkCancellation()
-      if case let .archive(id) = row.source, let snapshot = byID[id],
-         let item = PopupHistoryRow(archiveItem: snapshot).materializeArchiveItem() {
-        results.append((row, item))
+      if case let .archive(id) = row.source, let snapshot = byID[id] {
+        results.append((row, PopupHistoryRow(archiveItem: snapshot).materializeArchiveItem(snapshot)))
       }
       await Task.yield()
     }
@@ -336,18 +380,8 @@ struct ArchivePopupHistoryStore: PopupHistoryStore, ArchiveSearchHistoryStore, P
   }
 
   @MainActor
-  func upsert(_ item: HistoryItem, replacing row: PopupHistoryRow?) throws -> PopupHistoryWriteResult? {
-    let replacingItemID: Int64?
-    if let row {
-      guard case let .archive(id) = row.source else {
-        throw PopupHistoryStoreError.unsupportedRow(row.id)
-      }
-      replacingItemID = id
-    } else {
-      replacingItemID = nil
-    }
-
-    guard let result = try database.upsertLiveHistoryItem(item, replacingItemID: replacingItemID) else {
+  func upsert(_ item: HistoryItem, replacingArchiveItemID: Int64?) throws -> PopupHistoryWriteResult? {
+    guard let result = try database.upsertLiveHistoryItem(item, replacingItemID: replacingArchiveItemID) else {
       return nil
     }
 
@@ -388,6 +422,20 @@ struct ArchivePopupHistoryStore: PopupHistoryStore, ArchiveSearchHistoryStore, P
     }
 
     try database.setPin(itemID: id, pin: pin, title: row.title)
+  }
+}
+
+extension ArchivePopupHistoryStore: ArchiveBrowsingStore {
+  func loadInitialPage(limit: Int, contentFilter: ArchiveContentFilter) throws -> ArchiveModePage {
+    let page = try loadInitialRows(recentLimit: limit, contentFilter: contentFilter)
+    return ArchiveModePage(rows: page.pinnedRows + page.recentRows, nextRecentCursor: page.nextRecentCursor)
+  }
+
+  func materializeForPreview(_ row: PopupHistoryRow) async throws -> HistoryItem {
+    guard let item = try await materializeSearchRows([row]).first?.1 else {
+      throw PopupHistoryStoreError.unsupportedRow(row.id)
+    }
+    return item
   }
 }
 
@@ -447,9 +495,11 @@ struct SwiftDataHistoryStore: LegacyHistoryStore {
   @MainActor
   func deleteAll() throws {
     Storage.shared.context.processPendingChanges()
-    try? Storage.shared.context.delete(model: HistoryItem.self)
+    // A batch delete only sees saved rows. Pending captures must not survive Clear All.
+    try Storage.shared.context.save()
+    try Storage.shared.context.delete(model: HistoryItem.self)
     Storage.shared.context.processPendingChanges()
-    try? Storage.shared.context.save()
+    try Storage.shared.context.save()
   }
 
   @MainActor

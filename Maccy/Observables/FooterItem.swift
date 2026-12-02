@@ -13,7 +13,7 @@ class FooterItem: Equatable, Identifiable, HasVisibility {
     return lhs.id == rhs.id
   }
 
-  let id = UUID()
+  let id = "footer-\(UUID())"
 
   var title: String
   var shortcuts: [KeyShortcut] = []

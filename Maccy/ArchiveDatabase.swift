@@ -29,6 +29,13 @@ struct ArchiveDatabaseHealth: Equatable {
   }
 }
 
+struct ArchiveStorageUsage: Sendable {
+  let itemCount: Int
+  let databaseBytes: Int64
+  let payloadBytes: Int64
+  var totalBytes: Int64 { databaseBytes + payloadBytes }
+}
+
 struct ArchiveImportError: Equatable {
   let itemIndex: Int
   let contentIndex: Int?
@@ -93,25 +100,60 @@ private struct ArchiveFuzzyTokenMatch: Comparable {
   }
 }
 
+enum ArchiveContentFilter: Hashable, Sendable {
+  case all
+  case text
+  case images
+  case files
+
+  private var pasteboardTypes: [NSPasteboard.PasteboardType] {
+    switch self {
+    case .all: []
+    case .text: StorageType.text.types
+    case .images: StorageType.images.types
+    case .files: StorageType.files.types
+    }
+  }
+
+  fileprivate var sqlPredicate: String {
+    guard self != .all else { return "" }
+    let placeholders = Array(repeating: "?", count: pasteboardTypes.count).joined(separator: ", ")
+    return """
+      AND EXISTS (
+        SELECT 1 FROM clipboard_representations
+        WHERE clipboard_representations.item_id = clipboard_items.id
+          AND clipboard_representations.type IN (\(placeholders))
+      )
+      """
+  }
+
+  fileprivate var sqlArguments: StatementArguments {
+    StatementArguments(pasteboardTypes.map(\.rawValue))
+  }
+}
+
 struct ArchiveSearchRequest: Equatable, Sendable {
   let query: String
   let mode: ArchiveSearchMode
   let limit: Int
   let offset: Int
   let candidateLimit: Int
+  let contentFilter: ArchiveContentFilter
 
   init(
     query: String,
     mode: ArchiveSearchMode,
     limit: Int,
     offset: Int = 0,
-    candidateLimit: Int = 500
+    candidateLimit: Int = 500,
+    contentFilter: ArchiveContentFilter = .all
   ) {
     self.query = query
     self.mode = mode
     self.limit = limit
     self.offset = offset
     self.candidateLimit = candidateLimit
+    self.contentFilter = contentFilter
   }
 }
 
@@ -363,6 +405,7 @@ struct ArchiveRepresentationSnapshot: Equatable, FetchableRecord, Sendable {
   let payloadHash: String?
   let storageKind: ArchivePayloadStorageKind
   let relativePath: String?
+  let isJPEGFileURL: Bool?
 
   var hasPayload: Bool {
     payloadHash != nil || relativePath != nil || !value.isEmpty || size == 0
@@ -376,6 +419,12 @@ struct ArchiveRepresentationSnapshot: Equatable, FetchableRecord, Sendable {
     payloadHash = row["payload_hash"]
     storageKind = ArchivePayloadStorageKind(rawValue: row["storage_kind"] ?? "") ?? .inline
     relativePath = row["relative_path"]
+    isJPEGFileURL = row.hasColumn("is_jpeg_file_url") ? row["is_jpeg_file_url"] : nil
+    #if DEBUG
+    if storageKind == .inline {
+      UIPerformanceProbe.shared?.recordArchiveBytes(value.count)
+    }
+    #endif
   }
 
   init(
@@ -394,6 +443,7 @@ struct ArchiveRepresentationSnapshot: Equatable, FetchableRecord, Sendable {
     self.payloadHash = payloadHash
     self.storageKind = storageKind
     self.relativePath = relativePath
+    isJPEGFileURL = nil
   }
 
   func resolvingPayload(with payloadStore: ArchivePayloadStore) throws -> ArchiveRepresentationSnapshot {
@@ -425,8 +475,17 @@ struct ArchivePayloadFile: Equatable {
   let byteCount: Int
 }
 
+private let defaultArchiveDirectory: URL = {
+  #if DEBUG
+  if TestingEnvironment.isEnabled {
+    return TestingEnvironment.runDirectory
+  }
+  #endif
+  return URL.applicationSupportDirectory.appending(path: "Maccy")
+}()
+
 struct ArchivePayloadStore: Sendable {
-  static let defaultRootDirectory = URL.applicationSupportDirectory.appending(path: "Maccy/Payloads")
+  static let defaultRootDirectory = defaultArchiveDirectory.appending(path: "Payloads")
 
   let rootDirectory: URL
 
@@ -435,7 +494,10 @@ struct ArchivePayloadStore: Sendable {
   }
 
   func write(_ data: Data) throws -> ArchiveExternalPayload {
-    let hash = Self.payloadHash(for: data)
+    try write(data, hash: Self.payloadHash(for: data))
+  }
+
+  fileprivate func write(_ data: Data, hash: String) throws -> ArchiveExternalPayload {
     let relativePath = Self.relativePath(forHash: hash)
     let fileURL = fileURL(forRelativePath: relativePath)
 
@@ -452,7 +514,11 @@ struct ArchivePayloadStore: Sendable {
       throw ArchivePayloadStoreError.missingExternalFile(relativePath: relativePath)
     }
 
-    return try Data(contentsOf: fileURL)
+    let data = try Data(contentsOf: fileURL)
+    #if DEBUG
+    UIPerformanceProbe.shared?.recordArchiveBytes(data.count)
+    #endif
+    return data
   }
 
   func files() throws -> [ArchivePayloadFile] {
@@ -896,7 +962,7 @@ private final class ArchiveSearchCancellation: @unchecked Sendable {
 }
 
 final class ArchiveDatabase {
-  static let defaultURL = URL.applicationSupportDirectory.appending(path: "Maccy/Archive.sqlite")
+  static let defaultURL = defaultArchiveDirectory.appending(path: "Archive.sqlite")
 
   private let pool: DatabasePool
   private let payloadStore: ArchivePayloadStore
@@ -937,6 +1003,43 @@ final class ArchiveDatabase {
       payloadStore: payloadStore,
       inlinePayloadThresholdBytes: inlinePayloadThresholdBytes
     )
+  }
+
+  // Logical file sizes, including live SQLite sidecars and deduplicated payload files.
+  // Read only metadata. A missing WAL or payload directory is normal.
+  func storageUsage() async throws -> ArchiveStorageUsage {
+    let itemCount = try await pool.read { db in
+      try Int.fetchOne(db, sql: "SELECT count(*) FROM clipboard_items WHERE deleted_at IS NULL") ?? 0
+    }
+    let fm = FileManager.default
+    var databaseBytes: Int64 = 0
+    for suffix in ["", "-wal", "-shm", "-journal"] {
+      let url = URL(fileURLWithPath: pool.path + suffix)
+      do {
+        databaseBytes += Int64(try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
+      } catch {
+        let fileError = error as NSError
+        guard !suffix.isEmpty, fileError.domain == NSCocoaErrorDomain,
+              fileError.code == NSFileReadNoSuchFileError else { throw error }
+      }
+    }
+    var payloadBytes: Int64 = 0
+    let keys: Set<URLResourceKey> = [.isRegularFileKey, .fileSizeKey]
+    let root = payloadStore.rootDirectory
+    if fm.fileExists(atPath: root.path) {
+      var scanError: Error?
+      guard let enumerator = fm.enumerator(at: root, includingPropertiesForKeys: Array(keys), errorHandler: { _, error in
+        scanError = error
+        return false
+      }) else { throw CocoaError(.fileReadUnknown) }
+      while let file = enumerator.nextObject() as? URL {
+        try Task.checkCancellation()
+        let values = try file.resourceValues(forKeys: keys)
+        if values.isRegularFile == true { payloadBytes += Int64(values.fileSize ?? 0) }
+      }
+      if let scanError { throw scanError }
+    }
+    return ArchiveStorageUsage(itemCount: itemCount, databaseBytes: databaseBytes, payloadBytes: payloadBytes)
   }
 
   func healthCheck() throws -> ArchiveDatabaseHealth {
@@ -1007,18 +1110,17 @@ final class ArchiveDatabase {
       .filter { $0.value != nil }
     guard !archiveContents.isEmpty else { return nil }
 
-    let writeResult = try pool.write { db -> (itemID: Int64, inserted: Bool) in
+    let representations = Self.hashRepresentations(archiveContents)
+    let itemHash = Self.itemHash(for: representations)
+    return try pool.write { db in
       let sourceAppID = try Self.upsertSourceApp(item.application, db: db)
-      let itemHash = Self.itemHash(for: archiveContents)
       let existingItemID = try replacingItemID.flatMap { id in
         try Self.visibleItemID(id: id, db: db)
       } ?? Self.visibleItemID(itemHash: itemHash, db: db)
 
       let itemID: Int64
-      let inserted: Bool
       if let existingItemID {
         itemID = existingItemID
-        inserted = false
         try Self.updateClipboardItem(
           id: existingItemID,
           item: item,
@@ -1026,36 +1128,37 @@ final class ArchiveDatabase {
           sourceAppID: sourceAppID,
           db: db
         )
-        try Self.replaceRepresentations(
-          archiveContents,
-          itemID: existingItemID,
-          payloadStore: payloadStore,
-          inlinePayloadThresholdBytes: inlinePayloadThresholdBytes,
-          db: db
-        )
       } else {
-        itemID = try Self.insertClipboardItem(
-          item,
-          contents: archiveContents,
-          sourceAppID: sourceAppID,
-          db: db
-        )
-        inserted = true
-        try Self.insertRepresentations(
-          archiveContents,
+        itemID = try Self.insertClipboardItem(item, itemHash: itemHash, sourceAppID: sourceAppID, db: db)
+      }
+
+      let metadata = try representations.map { representation in
+        try Self.prepareRepresentation(
+          representation,
           itemID: itemID,
           payloadStore: payloadStore,
-          inlinePayloadThresholdBytes: inlinePayloadThresholdBytes,
-          db: db
+          inlinePayloadThresholdBytes: inlinePayloadThresholdBytes
         )
+      }
+      let canReuse = try existingItemID != nil && Self.representationsMatch(metadata, captured: representations, db: db)
+      if !canReuse {
+        if existingItemID != nil {
+          try db.execute(sql: "DELETE FROM clipboard_representations WHERE item_id = ?", arguments: [itemID])
+        }
+        for (row, representation) in zip(metadata, representations) {
+          try Self.insertRepresentation(row, value: representation.value, db: db)
+        }
       }
 
       try Self.insertSearchDocument(title: item.title, contents: archiveContents, itemID: itemID, db: db)
-      return (itemID, inserted)
+      var summary = try ArchiveItemSnapshot.fetchOne(
+        db,
+        sql: "\(Self.popupArchiveItemSelectSQL) WHERE clipboard_items.id = ?",
+        arguments: [itemID]
+      )
+      summary?.representations = metadata
+      return summary.map { ArchiveLiveWriteResult(item: $0, inserted: existingItemID == nil) }
     }
-
-    guard let snapshot = try self.item(id: writeResult.itemID) else { return nil }
-    return ArchiveLiveWriteResult(item: snapshot, inserted: writeResult.inserted)
   }
 
   func archiveSnapshot() throws -> ArchiveSnapshot {
@@ -1068,19 +1171,22 @@ final class ArchiveDatabase {
     }
   }
 
-  func firstRecentPage(limit: Int) throws -> ArchiveRecentPage {
-    try fetchRecentPage(after: nil, limit: limit)
+  func firstRecentPage(limit: Int, contentFilter: ArchiveContentFilter = .all) throws -> ArchiveRecentPage {
+    try fetchRecentPage(after: nil, limit: limit, contentFilter: contentFilter)
   }
 
-  func recentPage(after cursor: ArchiveRecentPageCursor, limit: Int) throws -> ArchiveRecentPage {
-    try fetchRecentPage(after: cursor, limit: limit)
+  func recentPage(
+    after cursor: ArchiveRecentPageCursor, limit: Int, contentFilter: ArchiveContentFilter = .all
+  ) throws -> ArchiveRecentPage {
+    try fetchRecentPage(after: cursor, limit: limit, contentFilter: contentFilter)
   }
 
-  func pinnedItems() throws -> [ArchiveItemSnapshot] {
+  func pinnedItems(contentFilter: ArchiveContentFilter = .all) throws -> [ArchiveItemSnapshot] {
     try pool.read { db in
       try Self.fetchArchiveItems(
         db,
-        sql: Self.pinnedItemsSQL,
+        sql: Self.pinnedItemsSQL(contentFilter: contentFilter),
+        arguments: contentFilter.sqlArguments,
         includePayloads: false
       )
     }
@@ -1103,6 +1209,39 @@ final class ArchiveDatabase {
     }
   }
 
+  func imageDataForThumbnail(itemID: Int64, type: String) async throws -> Data? {
+    let payloadStore = self.payloadStore
+    let cancellation = ArchiveSearchCancellation()
+    return try await withTaskCancellationHandler {
+      try Task.checkCancellation()
+      return try await pool.read { database in
+        try cancellation.check()
+        guard let representation = try ArchiveRepresentationSnapshot.fetchOne(
+          database,
+          sql: """
+            SELECT item_id, type, value, size, payload_hash, storage_kind, relative_path
+            FROM clipboard_representations
+            WHERE item_id = ? AND type = ? AND EXISTS (
+              SELECT 1 FROM clipboard_items WHERE id = item_id AND deleted_at IS NULL
+            )
+            ORDER BY clipboard_representations.id LIMIT 1
+            """,
+          arguments: [itemID, type]
+        ) else { return nil }
+        let data = try representation.resolvingPayload(with: payloadStore).value
+        try cancellation.check()
+        if type == NSPasteboard.PasteboardType.fileURL.rawValue {
+          guard let url = URL(dataRepresentation: data, relativeTo: nil, isAbsolute: true),
+                url.isFileURL, url.pathExtension == "jpeg" else { return nil }
+          return try Data(contentsOf: url)
+        }
+        return data
+      }
+    } onCancel: {
+      cancellation.cancel()
+    }
+  }
+
   func search(_ request: ArchiveSearchRequest) throws -> ArchiveSearchPage {
     try pool.read { database in
       try Self.search(request, in: database, checkCancellation: {})
@@ -1114,7 +1253,11 @@ final class ArchiveDatabase {
     return try await withTaskCancellationHandler {
       try Task.checkCancellation()
       return try await pool.read { database in
-        try Self.search(request, in: database, checkCancellation: cancellation.check)
+        let page = try Self.search(request, in: database, checkCancellation: cancellation.check)
+        try cancellation.check()
+        var items = page.items
+        try Self.attachRepresentations(to: &items, includePayloads: false, payloadStore: nil, db: database)
+        return ArchiveSearchPage(items: items, nextOffset: page.nextOffset)
       }
     } onCancel: {
       cancellation.cancel()
@@ -1169,9 +1312,15 @@ final class ArchiveDatabase {
 
     switch request.mode {
     case .exact:
-      return try searchFTS(query: normalizedQuery, prefix: false, limit: limit, offset: offset, database: database)
+      return try searchFTS(
+        query: normalizedQuery, prefix: false, limit: limit, offset: offset,
+        database: database, contentFilter: request.contentFilter
+      )
     case .prefix:
-      return try searchFTS(query: normalizedQuery, prefix: true, limit: limit, offset: offset, database: database)
+      return try searchFTS(
+        query: normalizedQuery, prefix: true, limit: limit, offset: offset,
+        database: database, contentFilter: request.contentFilter
+      )
     case .fuzzy:
       return try searchFuzzy(
         request, limit: limit, offset: offset, database: database, checkCancellation: checkCancellation
@@ -1184,7 +1333,8 @@ final class ArchiveDatabase {
       }
     case .mixed:
       let exactPage = try searchFTS(
-        query: normalizedQuery, prefix: false, limit: limit, offset: offset, database: database
+        query: normalizedQuery, prefix: false, limit: limit, offset: offset,
+        database: database, contentFilter: request.contentFilter
       )
       try checkCancellation()
       if !exactPage.items.isEmpty { return exactPage }
@@ -1460,7 +1610,7 @@ final class ArchiveDatabase {
   }
 
   private static func searchFTS(
-    query: String, prefix: Bool, limit: Int, offset: Int, database: Database
+    query: String, prefix: Bool, limit: Int, offset: Int, database: Database, contentFilter: ArchiveContentFilter
   ) throws -> ArchiveSearchPage {
     guard let matchQuery = Self.ftsQuery(for: query, prefix: prefix) else {
       return ArchiveSearchPage(items: [], nextOffset: nil)
@@ -1469,8 +1619,8 @@ final class ArchiveDatabase {
     let fetchLimit = limit + 1
     var items = try Self.fetchArchiveItemSummaries(
       database,
-      sql: Self.searchItemsSQL,
-      arguments: [matchQuery, fetchLimit, offset]
+      sql: Self.searchItemsSQL(contentFilter: contentFilter),
+      arguments: [matchQuery] + contentFilter.sqlArguments + [fetchLimit, offset]
     )
     let hasMore = items.count > limit
     if hasMore {
@@ -1499,13 +1649,17 @@ final class ArchiveDatabase {
     var candidates: [ArchiveItemSnapshot] = []
     if let prefixQuery = Self.ftsQuery(for: request.query, prefix: true) {
       candidates = try Self.fetchArchiveItemSummaries(
-        database, sql: Self.fuzzyPrefixCandidateItemsSQL, arguments: [prefixQuery, candidateLimit, 0]
+        database,
+        sql: Self.fuzzyPrefixCandidateItemsSQL(contentFilter: request.contentFilter),
+        arguments: [prefixQuery] + request.contentFilter.sqlArguments + [candidateLimit, 0]
       )
     }
     if candidates.count < candidateLimit {
       try checkCancellation()
       let indexedIDs = Set(candidates.map(\.id))
-      let extra = try fuzzySearchCandidates(matching: matchQuery, limit: candidateLimit, database: database)
+      let extra = try fuzzySearchCandidates(
+        matching: matchQuery, limit: candidateLimit, database: database, contentFilter: request.contentFilter
+      )
       candidates += extra.filter { !indexedIDs.contains($0.id) }.prefix(candidateLimit - candidates.count)
     }
     var rankedMatches = try Self.rankFuzzyMatches(
@@ -1513,7 +1667,9 @@ final class ArchiveDatabase {
     )
     if rankedMatches.isEmpty, matchQuery != nil {
       try checkCancellation()
-      candidates = try fuzzySearchCandidates(matching: nil, limit: candidateLimit, database: database)
+      candidates = try fuzzySearchCandidates(
+        matching: nil, limit: candidateLimit, database: database, contentFilter: request.contentFilter
+      )
       rankedMatches = try Self.rankFuzzyMatches(
         query: request.query, candidates: candidates, checkCancellation: checkCancellation
       )
@@ -1530,19 +1686,20 @@ final class ArchiveDatabase {
   private static func fuzzySearchCandidates(
     matching matchQuery: String?,
     limit: Int,
-    database: Database
+    database: Database,
+    contentFilter: ArchiveContentFilter
   ) throws -> [ArchiveItemSnapshot] {
     if let matchQuery {
       return try Self.fetchArchiveItemSummaries(
         database,
-        sql: Self.fuzzySearchCandidateItemsSQL,
-        arguments: [matchQuery, limit]
+        sql: Self.fuzzySearchCandidateItemsSQL(contentFilter: contentFilter),
+        arguments: [matchQuery] + contentFilter.sqlArguments + [limit]
       )
     }
     return try Self.fetchArchiveItemSummaries(
       database,
-      sql: Self.searchCandidateItemsSQL,
-      arguments: [limit]
+      sql: Self.searchCandidateItemsSQL(contentFilter: contentFilter),
+      arguments: contentFilter.sqlArguments + [limit]
     )
   }
 
@@ -1559,8 +1716,8 @@ final class ArchiveDatabase {
 
     let candidates = try Self.fetchArchiveItemSummaries(
       database,
-      sql: Self.searchCandidateItemsSQL,
-      arguments: [candidateLimit]
+      sql: Self.searchCandidateItemsSQL(contentFilter: request.contentFilter),
+      arguments: request.contentFilter.sqlArguments + [candidateLimit]
     )
     let matches = try candidates.filter {
       try checkCancellation()
@@ -1645,7 +1802,9 @@ final class ArchiveDatabase {
     }
   }
 
-  private func fetchRecentPage(after cursor: ArchiveRecentPageCursor?, limit: Int) throws -> ArchiveRecentPage {
+  private func fetchRecentPage(
+    after cursor: ArchiveRecentPageCursor?, limit: Int, contentFilter: ArchiveContentFilter
+  ) throws -> ArchiveRecentPage {
     guard limit > 0 else {
       return ArchiveRecentPage(items: [], nextCursor: nil)
     }
@@ -1653,15 +1812,15 @@ final class ArchiveDatabase {
     let fetchLimit = limit + 1
     let arguments: StatementArguments
     if let cursor {
-      arguments = [cursor.lastCopiedAt, cursor.lastCopiedAt, cursor.id, fetchLimit]
+      arguments = [cursor.lastCopiedAt, cursor.lastCopiedAt, cursor.id] + contentFilter.sqlArguments + [fetchLimit]
     } else {
-      arguments = [fetchLimit]
+      arguments = contentFilter.sqlArguments + [fetchLimit]
     }
 
     return try pool.read { db in
       var items = try Self.fetchArchiveItems(
         db,
-        sql: Self.recentItemsSQL(hasCursor: cursor != nil),
+        sql: Self.recentItemsSQL(hasCursor: cursor != nil, contentFilter: contentFilter),
         arguments: arguments,
         includePayloads: false
       )
@@ -1713,10 +1872,15 @@ final class ArchiveDatabase {
     let itemIDs = items.map(\.id)
     let placeholders = Array(repeating: "?", count: itemIDs.count).joined(separator: ", ")
     let valueSQL = includePayloads ? "value" : "CAST('' AS BLOB) AS value"
+    // Classify conventional inline Handoff file URLs without returning their original bytes.
+    let jpegFileURLSQL = """
+      CASE WHEN type = 'public.file-url' AND storage_kind = 'inline'
+        THEN substr(value, -5) = X'2e6a706567' END AS is_jpeg_file_url
+      """
     var representations = try ArchiveRepresentationSnapshot.fetchAll(
       db,
       sql: """
-        SELECT item_id, type, \(valueSQL), size, payload_hash, storage_kind, relative_path
+        SELECT item_id, type, \(valueSQL), size, payload_hash, storage_kind, relative_path, \(jpegFileURLSQL)
         FROM clipboard_representations
         WHERE item_id IN (\(placeholders))
         ORDER BY item_id, id
@@ -2107,7 +2271,7 @@ final class ArchiveDatabase {
     let sourceAppID = try upsertSourceApp(item.application, db: db)
     let itemID = try insertClipboardItem(
       item,
-      contents: archiveContents.map { $0.content },
+      itemHash: itemHash(for: hashRepresentations(archiveContents.map(\.content))),
       sourceAppID: sourceAppID,
       db: db
     )
@@ -2181,25 +2345,14 @@ final class ArchiveDatabase {
   }
 
   private static func shouldIgnoreRegexp(in contents: [HistoryItemContent]) -> Bool {
-    for regexp in Defaults[.ignoreRegexp] {
-      for content in contents where NSPasteboard.PasteboardType(content.type) == .string {
-        guard let value = content.value,
-              let string = String(data: value, encoding: .utf8) else {
-          continue
-        }
-
-        do {
-          let regex = try NSRegularExpression(pattern: regexp)
-          if regex.numberOfMatches(in: string, range: NSRange(string.startIndex..., in: string)) > 0 {
-            return true
-          }
-        } catch {
-          return false
-        }
+    contents.contains { content in
+      guard NSPasteboard.PasteboardType(content.type) == .string,
+            let value = content.value,
+            let string = String(data: value, encoding: .utf8) else {
+        return false
       }
+      return IgnoredRegexps.shared.matches(string)
     }
-
-    return false
   }
 
   private static func archiveableContents(
@@ -2244,7 +2397,7 @@ final class ArchiveDatabase {
 
   private static func insertClipboardItem(
     _ item: HistoryItem,
-    contents: [HistoryItemContent],
+    itemHash: String,
     sourceAppID: Int64?,
     db: Database
   ) throws -> Int64 {
@@ -2262,7 +2415,7 @@ final class ArchiveDatabase {
       """,
       arguments: [
         sourceAppID,
-        itemHash(for: contents),
+        itemHash,
         item.title,
         archiveTimestamp(item.firstCopiedAt),
         archiveTimestamp(item.lastCopiedAt),
@@ -2325,41 +2478,36 @@ final class ArchiveDatabase {
     )
   }
 
-  private static func insertRepresentations(
-    _ contents: [HistoryItemContent],
-    itemID: Int64,
-    payloadStore: ArchivePayloadStore,
-    inlinePayloadThresholdBytes: Int,
+  private static func representationsMatch(
+    _ metadata: [ArchiveRepresentationSnapshot],
+    captured: [HashedRepresentation],
     db: Database
-  ) throws {
-    for content in contents {
-      guard let value = content.value else { continue }
-      try insertRepresentation(
-        content,
-        value: value,
-        itemID: itemID,
-        payloadStore: payloadStore,
-        inlinePayloadThresholdBytes: inlinePayloadThresholdBytes,
-        db: db
-      )
-    }
-  }
+  ) throws -> Bool {
+    guard let itemID = metadata.first?.itemID else { return false }
 
-  private static func replaceRepresentations(
-    _ contents: [HistoryItemContent],
-    itemID: Int64,
-    payloadStore: ArchivePayloadStore,
-    inlinePayloadThresholdBytes: Int,
-    db: Database
-  ) throws {
-    try db.execute(sql: "DELETE FROM clipboard_representations WHERE item_id = ?", arguments: [itemID])
-    try insertRepresentations(
-      contents,
-      itemID: itemID,
-      payloadStore: payloadStore,
-      inlinePayloadThresholdBytes: inlinePayloadThresholdBytes,
-      db: db
-    )
+    // Item hashes are order-insensitive. Match ordered storage descriptors, then check inline bytes in SQLite.
+    let rows = try Row.fetchAll(db, sql: """
+      SELECT id, item_id, type, CAST('' AS BLOB) AS value, size, payload_hash, storage_kind, relative_path
+      FROM clipboard_representations
+      WHERE item_id = ?
+      ORDER BY id
+      """, arguments: [itemID])
+    guard rows.count == metadata.count else { return false }
+
+    for index in rows.indices {
+      let expected = metadata[index]
+      let stored = try ArchiveRepresentationSnapshot(row: rows[index])
+      guard stored == expected, stored.type.utf8.elementsEqual(expected.type.utf8) else { return false }
+      if expected.storageKind == .inline {
+        let representationID: Int64 = rows[index]["id"]
+        guard try Int.fetchOne(
+          db,
+          sql: "SELECT 1 FROM clipboard_representations WHERE id = ? AND value = ?",
+          arguments: [representationID, captured[index].value]
+        ) != nil else { return false }
+      }
+    }
+    return true
   }
 
   private static func insertRepresentation(
@@ -2370,25 +2518,42 @@ final class ArchiveDatabase {
     inlinePayloadThresholdBytes: Int,
     db: Database
   ) throws {
-    let threshold = max(inlinePayloadThresholdBytes, 0)
-    let payloadHash: String
-    let storedValue: Data
-    let storageKind: ArchivePayloadStorageKind
-    let relativePath: String?
+    let representation = HashedRepresentation(type: content.type, value: value, hash: payloadHash(for: value))
+    let metadata = try prepareRepresentation(
+      representation,
+      itemID: itemID,
+      payloadStore: payloadStore,
+      inlinePayloadThresholdBytes: inlinePayloadThresholdBytes
+    )
+    try insertRepresentation(metadata, value: value, db: db)
+  }
 
-    if value.count <= threshold {
-      payloadHash = Self.payloadHash(for: value)
-      storedValue = value
-      storageKind = .inline
-      relativePath = nil
-    } else {
-      let externalPayload = try payloadStore.write(value)
-      payloadHash = externalPayload.hash
-      storedValue = Data()
-      storageKind = .external
-      relativePath = externalPayload.relativePath
-    }
+  private static func prepareRepresentation(
+    _ representation: HashedRepresentation,
+    itemID: Int64,
+    payloadStore: ArchivePayloadStore,
+    inlinePayloadThresholdBytes: Int
+  ) throws -> ArchiveRepresentationSnapshot {
+    let value = representation.value
+    let isInline = value.count <= max(inlinePayloadThresholdBytes, 0)
+    // External payload writes are content-addressed; ensure the file exists even when reusing the DB row.
+    let relativePath = isInline ? nil : try payloadStore.write(value, hash: representation.hash).relativePath
+    return ArchiveRepresentationSnapshot(
+      itemID: itemID,
+      type: representation.type,
+      value: Data(),
+      size: value.count,
+      payloadHash: representation.hash,
+      storageKind: isInline ? .inline : .external,
+      relativePath: relativePath
+    )
+  }
 
+  private static func insertRepresentation(
+    _ representation: ArchiveRepresentationSnapshot,
+    value: Data,
+    db: Database
+  ) throws {
     try db.execute(
       sql: """
         INSERT INTO clipboard_representations (
@@ -2403,13 +2568,13 @@ final class ArchiveDatabase {
         VALUES (?, ?, ?, ?, ?, ?, ?)
       """,
       arguments: [
-        itemID,
-        content.type,
-        storedValue,
-        value.count,
-        payloadHash,
-        storageKind.rawValue,
-        relativePath,
+        representation.itemID,
+        representation.type,
+        representation.storageKind == .inline ? value : Data(),
+        representation.size,
+        representation.payloadHash,
+        representation.storageKind.rawValue,
+        representation.relativePath,
       ]
     )
   }
@@ -2847,34 +3012,44 @@ final class ArchiveDatabase {
     return bundleIdentifier
   }
 
-  private static func itemHash(for contents: [HistoryItemContent]) -> String {
-    let representationHashes = contents.map { content -> (type: String, valueHash: String, value: Data) in
+  private struct HashedRepresentation {
+    let type: String
+    let value: Data
+    let hash: String
+  }
+
+  private static func hashRepresentations(_ contents: [HistoryItemContent]) -> [HashedRepresentation] {
+    contents.map { content in
       let value = content.value ?? Data()
-      return (content.type, payloadHash(for: value), value)
-    }.sorted { lhs, rhs in
+      return HashedRepresentation(type: content.type, value: value, hash: payloadHash(for: value))
+    }
+  }
+
+  private static func itemHash(for representations: [HashedRepresentation]) -> String {
+    let sorted = representations.sorted { lhs, rhs in
       if lhs.type == rhs.type {
-        return lhs.valueHash < rhs.valueHash
+        return lhs.hash < rhs.hash
       }
       return lhs.type < rhs.type
     }
 
-    var data = Data()
-    for representationHash in representationHashes {
-      appendLengthPrefixed(Data(representationHash.type.utf8), to: &data)
-      appendLengthPrefixed(representationHash.value, to: &data)
+    var hasher = SHA256()
+    for representation in sorted {
+      hashLengthPrefixed(Data(representation.type.utf8), into: &hasher)
+      hashLengthPrefixed(representation.value, into: &hasher)
     }
 
-    return payloadHash(for: data)
+    return hasher.finalize().map { String(format: "%02x", $0) }.joined()
   }
 
   private static func payloadHash(for data: Data) -> String {
-    Data(SHA256.hash(data: data)).map { String(format: "%02x", $0) }.joined()
+    SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
   }
 
-  private static func appendLengthPrefixed(_ value: Data, to data: inout Data) {
+  private static func hashLengthPrefixed(_ value: Data, into hasher: inout SHA256) {
     var length = UInt64(value.count).bigEndian
-    withUnsafeBytes(of: &length) { data.append(contentsOf: $0) }
-    data.append(value)
+    withUnsafeBytes(of: &length) { hasher.update(bufferPointer: $0) }
+    hasher.update(data: value)
   }
 
   private static func archiveTimestamp(_ date: Date) -> String {
@@ -3157,12 +3332,15 @@ private extension ArchiveDatabase {
     LEFT JOIN pins ON pins.item_id = clipboard_items.id
     """
 
-  static let pinnedItemsSQL = """
-    \(popupArchiveItemSelectSQL)
-    WHERE clipboard_items.deleted_at IS NULL
-      AND pins.item_id IS NOT NULL
-    ORDER BY pins.position, clipboard_items.id DESC
+  static func pinnedItemsSQL(contentFilter: ArchiveContentFilter) -> String {
     """
+      \(popupArchiveItemSelectSQL)
+      WHERE clipboard_items.deleted_at IS NULL
+        AND pins.item_id IS NOT NULL
+      \(contentFilter.sqlPredicate)
+      ORDER BY pins.position, clipboard_items.id DESC
+      """
+  }
 
   static let assignedPinsSQL = """
     SELECT DISTINCT pins.key
@@ -3184,7 +3362,7 @@ private extension ArchiveDatabase {
     WHERE deleted_at IS NULL
     """
 
-  static func recentItemsSQL(hasCursor: Bool) -> String {
+  static func recentItemsSQL(hasCursor: Bool, contentFilter: ArchiveContentFilter = .all) -> String {
     let cursorPredicate = hasCursor ? """
 
       AND (
@@ -3201,6 +3379,7 @@ private extension ArchiveDatabase {
           FROM pins
           WHERE pins.item_id = clipboard_items.id
         )\(cursorPredicate)
+      \(contentFilter.sqlPredicate)
       ORDER BY clipboard_items.last_seen_at DESC, clipboard_items.id DESC
       LIMIT ?
       """
@@ -3222,39 +3401,50 @@ private extension ArchiveDatabase {
     LIMIT ?
     """
 
-  static let searchItemsSQL = """
-    \(archiveItemSelectSQL)
-    JOIN clipboard_search_docs ON clipboard_search_docs.rowid = clipboard_items.id
-    WHERE clipboard_search_docs MATCH ?
-      AND clipboard_items.deleted_at IS NULL
-    ORDER BY bm25(clipboard_search_docs), clipboard_items.last_seen_at DESC, clipboard_items.id DESC
-    LIMIT ? OFFSET ?
+  static func searchItemsSQL(contentFilter: ArchiveContentFilter) -> String {
     """
+      \(archiveItemSelectSQL)
+      JOIN clipboard_search_docs ON clipboard_search_docs.rowid = clipboard_items.id
+      WHERE clipboard_search_docs MATCH ?
+        AND clipboard_items.deleted_at IS NULL
+      \(contentFilter.sqlPredicate)
+      ORDER BY bm25(clipboard_search_docs), clipboard_items.last_seen_at DESC, clipboard_items.id DESC
+      LIMIT ? OFFSET ?
+      """
+  }
 
   // Read bounded, query-centred excerpts for scoring, not the beginning of a
   // multi-megabyte clipboard entry. Selection still loads the original payload.
-  static let fuzzyPrefixCandidateItemsSQL = searchItemsSQL
-    .replacingOccurrences(
-      of: "clipboard_search_documents.text AS search_text",
-      with: "snippet(clipboard_search_docs, 1, '', '', ' … ', 64) AS search_text"
-    )
-    .replacingOccurrences(of: "bm25(clipboard_search_docs)", with: "bm25(clipboard_search_docs, 5.0, 1.0)")
+  static func fuzzyPrefixCandidateItemsSQL(contentFilter: ArchiveContentFilter) -> String {
+    searchItemsSQL(contentFilter: contentFilter)
+      .replacingOccurrences(
+        of: "clipboard_search_documents.text AS search_text",
+        with: "snippet(clipboard_search_docs, 1, '', '', ' … ', 64) AS search_text"
+      )
+      .replacingOccurrences(of: "bm25(clipboard_search_docs)", with: "bm25(clipboard_search_docs, 5.0, 1.0)")
+  }
 
-  static let fuzzySearchCandidateItemsSQL = """
-    \(archiveItemSelectSQL)
-    JOIN clipboard_search_trigrams ON clipboard_search_trigrams.rowid = clipboard_items.id
-    WHERE clipboard_search_trigrams MATCH ?
-      AND clipboard_items.deleted_at IS NULL
-    ORDER BY bm25(clipboard_search_trigrams, 5.0, 1.0), clipboard_items.last_seen_at DESC, clipboard_items.id DESC
-    LIMIT ?
+  static func fuzzySearchCandidateItemsSQL(contentFilter: ArchiveContentFilter) -> String {
     """
+      \(archiveItemSelectSQL)
+      JOIN clipboard_search_trigrams ON clipboard_search_trigrams.rowid = clipboard_items.id
+      WHERE clipboard_search_trigrams MATCH ?
+        AND clipboard_items.deleted_at IS NULL
+      \(contentFilter.sqlPredicate)
+      ORDER BY bm25(clipboard_search_trigrams, 5.0, 1.0), clipboard_items.last_seen_at DESC, clipboard_items.id DESC
+      LIMIT ?
+      """
+  }
 
-  static let searchCandidateItemsSQL = """
-    \(archiveItemSelectSQL)
-    WHERE clipboard_items.deleted_at IS NULL
-    ORDER BY clipboard_items.last_seen_at DESC, clipboard_items.id DESC
-    LIMIT ?
+  static func searchCandidateItemsSQL(contentFilter: ArchiveContentFilter) -> String {
     """
+      \(archiveItemSelectSQL)
+      WHERE clipboard_items.deleted_at IS NULL
+      \(contentFilter.sqlPredicate)
+      ORDER BY clipboard_items.last_seen_at DESC, clipboard_items.id DESC
+      LIMIT ?
+      """
+  }
 
   static let searchDocumentsTableSQL = """
     CREATE TABLE IF NOT EXISTS clipboard_search_documents (

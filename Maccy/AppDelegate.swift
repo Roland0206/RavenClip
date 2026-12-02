@@ -36,8 +36,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
   func applicationWillFinishLaunching(_ notification: Notification) { // swiftlint:disable:this function_body_length
     #if DEBUG
-    if CommandLine.arguments.contains("enable-testing") {
+    if TestingEnvironment.isEnabled {
       UserDefaults.standard.removePersistentDomain(forName: Defaults.Keys.testingSuiteName)
+      UIPerformanceProbe.shared?.startObserving()
       DistributedNotificationCenter.default().addObserver(
         self,
         selector: #selector(togglePopupForUITesting),
@@ -114,7 +115,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   func applicationDidFinishLaunching(_ aNotification: Notification) {
+    #if DEBUG
+    if !TestingEnvironment.isEnabled {
+      migrateUserDefaults()
+    }
+    #else
     migrateUserDefaults()
+    #endif
     disableUnusedGlobalHotkeys()
 
     panel = FloatingPanel(
@@ -243,3 +250,130 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
   }
 }
+
+#if DEBUG
+enum TestingEnvironment {
+  static let isEnabled = CommandLine.arguments.contains("enable-testing")
+  static let coordinatedRunDirectory: URL? = {
+    guard isEnabled, let token = ProcessInfo.processInfo.environment["MACCY_UI_PERFORMANCE_RUN_ID"],
+          let runID = UUID(uuidString: token) else { return nil }
+    return FileManager.default.temporaryDirectory.appending(path: "MaccyPerf-\(runID.uuidString)")
+  }()
+  static let runDirectory = coordinatedRunDirectory ?? FileManager.default.temporaryDirectory
+    .appending(path: "MaccyTests-\(UUID().uuidString)")
+  static let pasteboardName: String = {
+    let token = ProcessInfo.processInfo.environment["MACCY_TEST_PASTEBOARD_TOKEN"].flatMap(UUID.init(uuidString:))
+    return "org.p0deje.Maccy.uitests.\((token ?? UUID()).uuidString)"
+  }()
+}
+
+private struct UIPerformanceSnapshot: Encodable {
+  let requestID: String
+  let processID: pid_t
+  let archivePayloadBytes: Int
+  let capturePayloadBytes: Int
+  let baselineResidentBytes: UInt64
+  let sampledPeakResidentBytes: UInt64
+  let residentSamples: Int
+}
+
+final class UIPerformanceProbe: NSObject {
+  static let shared = TestingEnvironment.coordinatedRunDirectory.map { UIPerformanceProbe(directory: $0) }
+  private static let notification = Notification.Name("org.p0deje.Maccy.uitests.performanceProbe")
+
+  private let directory: URL
+  private let lock = NSLock()
+  private let samplingQueue = DispatchQueue(label: "org.p0deje.Maccy.uitests.residentSampler", qos: .userInitiated)
+  private var timer: DispatchSourceTimer?
+  private var archivePayloadBytes = 0
+  private var capturePayloadBytes = 0
+  private var baselineResidentBytes: UInt64 = 0
+  private var sampledPeakResidentBytes: UInt64 = 0
+  private var residentSamples = 0
+
+  private init(directory: URL) {
+    self.directory = directory
+  }
+
+  func startObserving() {
+    DistributedNotificationCenter.default().addObserver(
+      self, selector: #selector(handleRequest(_:)), name: Self.notification, object: directory.lastPathComponent,
+      suspensionBehavior: .deliverImmediately
+    )
+  }
+
+  func recordArchiveBytes(_ count: Int) {
+    guard count > 0 else { return }
+    lock.lock()
+    if timer != nil { archivePayloadBytes += count }
+    lock.unlock()
+  }
+
+  func recordCaptureBytes(_ count: Int) {
+    lock.lock()
+    if timer != nil { capturePayloadBytes += count }
+    lock.unlock()
+  }
+
+  @objc private func handleRequest(_ notification: Notification) {
+    guard let requestID = notification.userInfo?["id"] as? String,
+          let begin = notification.userInfo?["begin"] as? Bool else { return }
+
+    lock.lock()
+    if begin && timer == nil {
+      archivePayloadBytes = 0
+      capturePayloadBytes = 0
+      baselineResidentBytes = Self.residentBytes() ?? 0
+      sampledPeakResidentBytes = baselineResidentBytes
+      residentSamples = baselineResidentBytes > 0 ? 1 : 0
+      let timer = DispatchSource.makeTimerSource(queue: samplingQueue)
+      timer.schedule(deadline: .now() + .milliseconds(5), repeating: .milliseconds(5), leeway: .milliseconds(1))
+      timer.setEventHandler { [weak self] in self?.sampleResidentMemory() }
+      self.timer = timer
+      timer.resume()
+    } else if !begin && timer != nil {
+      sampleResidentMemoryLocked()
+      timer?.cancel()
+      timer = nil
+    } else {
+      lock.unlock()
+      return
+    }
+
+    let snapshot = UIPerformanceSnapshot(
+      requestID: requestID, processID: getpid(), archivePayloadBytes: archivePayloadBytes,
+      capturePayloadBytes: capturePayloadBytes,
+      baselineResidentBytes: baselineResidentBytes, sampledPeakResidentBytes: sampledPeakResidentBytes,
+      residentSamples: residentSamples
+    )
+    lock.unlock()
+
+    if let data = try? JSONEncoder().encode(snapshot) {
+      try? data.write(to: directory.appending(path: "snapshot.json"), options: .atomic)
+    }
+  }
+
+  private func sampleResidentMemory() {
+    lock.lock()
+    if timer != nil { sampleResidentMemoryLocked() }
+    lock.unlock()
+  }
+
+  private func sampleResidentMemoryLocked() {
+    guard let bytes = Self.residentBytes() else { return }
+    sampledPeakResidentBytes = max(sampledPeakResidentBytes, bytes)
+    residentSamples += 1
+  }
+
+  private static func residentBytes() -> UInt64? {
+    var info = mach_task_basic_info()
+    var count = mach_msg_type_number_t(MemoryLayout<mach_task_basic_info>.stride / MemoryLayout<integer_t>.stride)
+    let result = withUnsafeMutablePointer(to: &info) {
+      $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+        task_info(mach_task_self_, task_flavor_t(MACH_TASK_BASIC_INFO), $0, &count)
+      }
+    }
+    return result == KERN_SUCCESS ? info.resident_size : nil
+  }
+}
+#endif

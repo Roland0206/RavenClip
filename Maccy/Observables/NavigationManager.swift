@@ -21,8 +21,8 @@ class NavigationManager { // swiftlint:disable:this type_body_length
     }
   }
 
-  var scrollTarget: UUID?
-  var leadSelection: UUID? {
+  var scrollTarget: String?
+  var leadSelection: String? {
     if let item = leadHistoryItem {
       return item.id
     }
@@ -34,8 +34,6 @@ class NavigationManager { // swiftlint:disable:this type_body_length
   private(set) var leadHistoryItem: HistoryItemDecorator? {
     didSet {
       guard oldValue?.id != leadHistoryItem?.id else { return }
-
-      oldValue?.cancelPreviewImageGeneration()
 
       let preview = AppState.shared.preview
       if leadHistoryItem != nil {
@@ -65,7 +63,7 @@ class NavigationManager { // swiftlint:disable:this type_body_length
     isMultiSelectInProgress = newValue
   }
 
-  var hoverSelectionWhileKeyboardNavigating: UUID?
+  var hoverSelectionWhileKeyboardNavigating: String?
   var isKeyboardNavigating: Bool = true {
     didSet {
       if !isKeyboardNavigating && !isMultiSelectInProgress,
@@ -76,11 +74,11 @@ class NavigationManager { // swiftlint:disable:this type_body_length
     }
   }
 
-  private func scroll(to id: UUID?, item: HistoryItemDecorator? = nil) {
+  private func scroll(to id: String?, item: HistoryItemDecorator? = nil) {
     scrollTarget = id
   }
 
-  func select(id: UUID) {
+  func select(id: String) {
     if let item = history.items.first(where: { $0.id == id }) {
       select(item: item, footerItem: nil)
     } else if let item = footer.items.first(where: { $0.id == id }) {
@@ -147,7 +145,7 @@ class NavigationManager { // swiftlint:disable:this type_body_length
     }
   }
 
-  func selectWithoutScrolling(id: UUID) {
+  func selectWithoutScrolling(id: String) {
     guard leadSelection != id else { return }
 
     if let stack = history.pasteStack,

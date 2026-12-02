@@ -127,6 +127,30 @@ final class ArchiveDatabaseTests: XCTestCase {
     XCTAssertTrue(columns.contains("relative_path"))
   }
 
+  @MainActor
+  func testStorageUsageIncludesSidecarsAndPayloadsButExcludesDeletedRows() async throws {
+    let url = tempDirectory.appending(path: "Archive.sqlite")
+    let payloads = ArchivePayloadStore(rootDirectory: tempDirectory.appending(path: "Payloads"))
+    let database = try ArchiveDatabase.open(at: url, payloadStore: payloads, inlinePayloadThresholdBytes: 1)
+    let bytes = Data("shared external data".utf8)
+    _ = try database.importLegacyHistoryItems([historyItem(title: "Entry", contents: [content(.string, bytes)])])
+    _ = try payloads.write(bytes)
+    let usage = try await database.storageUsage()
+    let expected = try ["", "-wal", "-shm"].reduce(Int64.zero) { total, suffix in
+      let path = url.path + suffix
+      guard FileManager.default.fileExists(atPath: path) else { return total }
+      let attributes = try FileManager.default.attributesOfItem(atPath: path)
+      return total + (try XCTUnwrap(attributes[.size] as? NSNumber)).int64Value
+    }
+    XCTAssertEqual(usage.databaseBytes, expected)
+    XCTAssertEqual(usage.payloadBytes, Int64(bytes.count))
+    XCTAssertEqual(usage.itemCount, 1)
+    let store = ArchivePopupHistoryStore(database: database)
+    try store.deleteAll()
+    let afterDelete = try await store.storageUsage()
+    XCTAssertEqual(afterDelete.itemCount, 0)
+  }
+
   func testPayloadStoreWritesContentAddressedFilesByHash() throws {
     let store = ArchivePayloadStore(rootDirectory: tempDirectory.appending(path: "Payloads"))
     let data = Data("external payload seam".utf8)
@@ -241,6 +265,103 @@ final class ArchiveDatabaseTests: XCTestCase {
   }
 
   @MainActor
+  func testArchivePreviewMaterializesSelectedExternalPayload() async throws {
+    let payloadStore = ArchivePayloadStore(rootDirectory: tempDirectory.appending(path: "Payloads"))
+    let database = try ArchiveDatabase.open(
+      at: tempDirectory.appending(path: "Archive.sqlite"), payloadStore: payloadStore, inlinePayloadThresholdBytes: 4
+    )
+    let text = "synthetic preview contents"
+    let item = historyItem(title: "Preview Item", text: text, lastCopiedAt: 1)
+    item.application = "com.apple.finder"
+    _ = try database.importLegacyHistoryItems([item])
+    let store = ArchivePopupHistoryStore(database: database)
+    let page = try store.loadInitialPage(limit: 1, contentFilter: .all)
+    let row = try XCTUnwrap(page.rows.first)
+
+    let preview = try await store.materializeForPreview(row)
+
+    XCTAssertEqual(preview.text, text)
+    XCTAssertEqual(preview.title, "Preview Item")
+    XCTAssertFalse(try XCTUnwrap(row.sourceAppName).isEmpty)
+  }
+
+  @MainActor
+  func testPopupRowsKeepMissingExternalPayloadVisibleAndActionsRemainLossless() async throws {
+    let payloadStore = ArchivePayloadStore(rootDirectory: tempDirectory.appending(path: "PopupPayloads"))
+    let database = try ArchiveDatabase.open(
+      at: tempDirectory.appending(path: "PopupMetadata.sqlite"), payloadStore: payloadStore, inlinePayloadThresholdBytes: 4
+    )
+    let png = Data([0, 1, 2, 3, 4, 5, 6, 7])
+    let rtf = Data("{\\rtf1 popupneedle content}".utf8)
+    let text = Data("ok".utf8)
+    let title = "popupneedle pinned image"
+    _ = try database.importLegacyHistoryItems([
+      historyItem(title: title, contents: [content(.string, text), content(.png, png), content(.rtf, rtf)], pin: "a"),
+      historyItem(title: "popupneedle recent", text: "recent text", lastCopiedAt: 2),
+      historyItem(title: "popupneedle older", text: "older text", lastCopiedAt: 1)
+    ])
+    let snapshot = try database.archiveSnapshot()
+    let archived = try XCTUnwrap(snapshot.items.first { $0.title == title })
+    let representation = try XCTUnwrap(archived.representations.first { $0.type == NSPasteboard.PasteboardType.rtf.rawValue })
+    let externalPath = try XCTUnwrap(representation.relativePath)
+    let file = payloadStore.fileURL(forRelativePath: externalPath)
+    try FileManager.default.removeItem(at: file)
+
+    let originalPageSize = Defaults[.popupRecentPageSize]
+    let originalSearchMode = Defaults[.searchMode]
+    defer {
+      Defaults[.popupRecentPageSize] = originalPageSize
+      Defaults[.searchMode] = originalSearchMode
+    }
+    Defaults[.popupRecentPageSize] = 1
+    Defaults[.searchMode] = .exact
+    let store = ArchivePopupHistoryStore(database: database)
+    let history = History(popupHistoryStore: store)
+    try await history.load()
+    let pinned = try XCTUnwrap(history.pinnedItems.first)
+    XCTAssertEqual(pinned.title, title)
+    XCTAssertEqual(pinned.pin, "a")
+    XCTAssertTrue(pinned.hasImage)
+    XCTAssertNil(pinned.item)
+    XCTAssertTrue(history.hasMoreRecentRows)
+    let paged = await history.loadMoreRecentRows()
+    XCTAssertTrue(paged)
+    XCTAssertEqual(history.unpinnedItems.map(\.title), ["popupneedle recent", "popupneedle older"])
+
+    let hits = try await store.search(ArchiveSearchRequest(query: "popupneedle", mode: .exact, limit: 10))
+    let row = try XCTUnwrap(hits.rows.first { $0.title == title })
+    XCTAssertEqual(row.id, pinned.id)
+    XCTAssertEqual(row.imageContent?.size, png.count)
+    history.searchQuery = "pinned image"
+    for _ in 0..<100 where history.searchStatus == .searching {
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    let searchHit = try XCTUnwrap(history.items.first { $0.id == row.id })
+    XCTAssertEqual(history.searchStatus, .succeeded)
+    XCTAssertEqual(searchHit.title, title)
+    XCTAssertNil(searchHit.item)
+    XCTAssertThrowsError(try searchHit.materializeForAction())
+    let thumbnailData = try await store.imageDataForThumbnail(row)
+    XCTAssertEqual(thumbnailData, png, "Thumbnail loading must not resolve the missing RTF representation")
+
+    try rtf.write(to: file)
+    let restored = try searchHit.materializeForAction()
+    XCTAssertEqual(restored.title, title)
+    XCTAssertEqual(restored.pin, "a")
+    XCTAssertEqual(Dictionary(uniqueKeysWithValues: restored.contents.map { ($0.type, $0.value) }), [
+      NSPasteboard.PasteboardType.string.rawValue: text,
+      NSPasteboard.PasteboardType.png.rawValue: png,
+      NSPasteboard.PasteboardType.rtf.rawValue: rtf
+    ])
+    let pasteboard = NSPasteboard.withUniqueName()
+    defer { pasteboard.releaseGlobally() }
+    Clipboard(pasteboard: pasteboard).copy(restored)
+    XCTAssertEqual(pasteboard.data(forType: .png), png)
+    XCTAssertEqual(pasteboard.data(forType: .rtf), rtf)
+    XCTAssertEqual(pasteboard.string(forType: .string), "ok")
+  }
+
+  @MainActor
   func testSearchBatchMaterializesPayloadsAndSkipsMissingFiles() async throws {
     let payloadStore = ArchivePayloadStore(rootDirectory: tempDirectory.appending(path: "Payloads"))
     let database = try ArchiveDatabase.open(
@@ -292,7 +413,7 @@ final class ArchiveDatabaseTests: XCTestCase {
   }
 
   @MainActor
-  func testHistoryLoadKeepsInlineRowsWhenExternalPayloadFileIsMissing() async throws {
+  func testHistoryLoadKeepsAllMetadataRowsWhenExternalPayloadFileIsMissing() async throws {
     let payloadStore = ArchivePayloadStore(rootDirectory: tempDirectory.appending(path: "Payloads"))
     let database = try ArchiveDatabase.open(
       at: tempDirectory.appending(path: "Archive.sqlite"),
@@ -315,7 +436,7 @@ final class ArchiveDatabaseTests: XCTestCase {
 
     try await history.load()
 
-    XCTAssertEqual(history.items.map(\.item.title), ["Healthy"])
+    XCTAssertEqual(Set(history.items.map(\.title)), ["Healthy", "Missing"])
     XCTAssertEqual(try store.loadInitialRows(recentLimit: 10).recentRows.count, 2)
   }
 
@@ -738,6 +859,34 @@ final class ArchiveDatabaseTests: XCTestCase {
   }
 
   @MainActor
+  func testArchiveSearchFiltersBeforeOffsetsAndCandidateLimits() async throws {
+    Defaults[.enabledPasteboardTypes] = Set(StorageType.all.types)
+    let database = try ArchiveDatabase.open(at: tempDirectory.appending(path: "Archive.sqlite"))
+    _ = try database.importLegacyHistoryItems([
+      historyItem(title: "Archive Image A", contents: [content(.png, Data([1]))], lastCopiedAt: 100),
+      historyItem(title: "Archive Image B", contents: [content(.jpeg, Data([2]))], lastCopiedAt: 200),
+      historyItem(title: "Archive Noise A", text: "a", lastCopiedAt: 300),
+      historyItem(title: "Archive Noise B", text: "b", lastCopiedAt: 400),
+    ])
+
+    let queries: [(ArchiveSearchMode, String)] = [
+      (.exact, "archive"), (.prefix, "arch"), (.fuzzy, "arcive"), (.regexp, "Image [AB]"), (.mixed, "Image [AB]"),
+    ]
+    for (mode, query) in queries {
+      let firstPage = try await database.searchAsync(ArchiveSearchRequest(
+        query: query, mode: mode, limit: 1, candidateLimit: 2, contentFilter: .images
+      ))
+      let nextOffset = try XCTUnwrap(firstPage.nextOffset, "Mode: \(mode)")
+      let secondPage = try await database.searchAsync(ArchiveSearchRequest(
+        query: query, mode: mode, limit: 1, offset: nextOffset, candidateLimit: 2, contentFilter: .images
+      ))
+
+      XCTAssertEqual(Set(itemTitles(firstPage.items + secondPage.items)), ["Archive Image A", "Archive Image B"])
+      XCTAssertNil(secondPage.nextOffset)
+    }
+  }
+
+  @MainActor
   func testArchiveSearchFuzzyAndRegexPostFilterBoundedCandidates() throws {
     let database = try ArchiveDatabase.open(at: tempDirectory.appending(path: "Archive.sqlite"))
     try database.importLegacyHistoryItems([
@@ -1034,6 +1183,22 @@ final class ArchiveDatabaseTests: XCTestCase {
   }
 
   @MainActor
+  func testImportAppliesValidIgnoreRegexpsAfterInvalidSavedRule() throws {
+    Defaults[.ignoreRegexp] = ["[", "^private 🔑$"]
+    let database = try ArchiveDatabase.open(at: tempDirectory.appending(path: "Archive.sqlite"))
+    let ignored = historyItem(title: "Secret", contents: [content(.string, Data("private 🔑".utf8))])
+    let kept = historyItem(title: "Kept", contents: [content(.string, Data("public".utf8))])
+
+    let report = try database.importLegacyHistoryItems([ignored, kept])
+    let snapshot = try database.archiveSnapshot()
+
+    XCTAssertEqual(report.itemsSeen, 2)
+    XCTAssertEqual(report.itemsImported, 1)
+    XCTAssertEqual(report.errorCount, 0)
+    XCTAssertEqual(itemTitles(snapshot.items), ["Kept"])
+  }
+
+  @MainActor
   func testImportSkipsLegacyItemsWithIgnoredPasteboardTypes() throws {
     let ignoredType = NSPasteboard.PasteboardType(rawValue: "org.maccy.SecretType")
     Defaults[.ignoredPasteboardTypes] = [ignoredType.rawValue]
@@ -1130,6 +1295,36 @@ final class ArchiveDatabaseTests: XCTestCase {
     XCTAssertEqual(itemTitles(nextPage.items), ["Oldest"])
     XCTAssertFalse(nextPage.hasMore)
     XCTAssertEqual(nextPage.items.first?.representations.count, 1)
+  }
+
+  @MainActor
+  func testArchiveBrowsingFiltersPinsAndRecentRowsBeforeCursorPaging() throws {
+    Defaults[.enabledPasteboardTypes] = Set(StorageType.all.types)
+    let database = try ArchiveDatabase.open(at: tempDirectory.appending(path: "Archive.sqlite"))
+    _ = try database.importLegacyHistoryItems([
+      historyItem(title: "Old Image", contents: [content(.heic, Data([1]))], lastCopiedAt: 100),
+      historyItem(
+        title: "New Image", contents: [content(.png, Data([2])), content(.tiff, Data([3]))], lastCopiedAt: 200
+      ),
+      historyItem(
+        title: "File", contents: [content(.fileURL, Data("file:///tmp/archive-test.txt".utf8))], lastCopiedAt: 300
+      ),
+      historyItem(title: "Rich Text", contents: [content(.html, Data("<p>Text</p>".utf8))], lastCopiedAt: 400),
+      historyItem(title: "Pinned Text", text: "pin", lastCopiedAt: 500, pin: "t"),
+      historyItem(title: "Pinned Image", contents: [content(.jpeg, Data([4]))], lastCopiedAt: 600, pin: "i"),
+    ])
+    let store = ArchivePopupHistoryStore(database: database)
+    let firstPage = try store.loadInitialPage(limit: 1, contentFilter: .images)
+    let cursor = try XCTUnwrap(firstPage.nextRecentCursor)
+    let secondPage = try store.loadMoreRecentRows(after: cursor, limit: 1, contentFilter: .images)
+
+    XCTAssertEqual(firstPage.rows.map(\.title), ["Pinned Image", "New Image"])
+    XCTAssertEqual(secondPage.rows.map(\.title), ["Old Image"])
+    XCTAssertNil(secondPage.nextCursor)
+    XCTAssertEqual(try store.loadInitialPage(limit: 1, contentFilter: .files).rows.map(\.title), ["File"])
+    XCTAssertEqual(
+      try store.loadInitialPage(limit: 1, contentFilter: .text).rows.map(\.title), ["Pinned Text", "Rich Text"]
+    )
   }
 
   @MainActor
@@ -1260,7 +1455,7 @@ final class ArchiveDatabaseTests: XCTestCase {
     let store = ArchivePopupHistoryStore(database: database)
     let item = historyItem(title: "Live", text: "live text", lastCopiedAt: 200)
 
-    let result = try XCTUnwrap(store.upsert(item, replacing: nil))
+    let result = try XCTUnwrap(store.upsert(item, replacingArchiveItemID: nil))
     let reloaded = try store.loadInitialRows(recentLimit: 10)
     let materialized = try store.materialize(result.row)
 
@@ -1277,8 +1472,8 @@ final class ArchiveDatabaseTests: XCTestCase {
     let first = historyItem(title: "First", text: "same", lastCopiedAt: 100)
     let second = historyItem(title: "Second", text: "same", lastCopiedAt: 200)
 
-    let firstResult = try XCTUnwrap(store.upsert(first, replacing: nil))
-    let secondResult = try XCTUnwrap(store.upsert(second, replacing: nil))
+    let firstResult = try XCTUnwrap(store.upsert(first, replacingArchiveItemID: nil))
+    let secondResult = try XCTUnwrap(store.upsert(second, replacingArchiveItemID: nil))
     let rows = try store.loadInitialRows(recentLimit: 10).recentRows
 
     XCTAssertTrue(firstResult.inserted)
@@ -1288,6 +1483,94 @@ final class ArchiveDatabaseTests: XCTestCase {
     XCTAssertEqual(rows.first?.numberOfCopies, 2)
     XCTAssertEqual(rows.first?.lastCopiedAt, Date(timeIntervalSince1970: 200))
     XCTAssertEqual(try database.archiveSnapshot().itemCount, 1)
+  }
+
+  @MainActor
+  func testUpsertLiveHistoryItemReusesOrderedRepresentationsAndRepairsMissingExternalPayload() throws {
+    Defaults[.enabledPasteboardTypes] = [.string, .png]
+    let databaseURL = tempDirectory.appending(path: "Archive.sqlite")
+    let payloadStore = ArchivePayloadStore(rootDirectory: tempDirectory.appending(path: "Payloads"))
+    let database = try ArchiveDatabase.open(
+      at: databaseURL,
+      payloadStore: payloadStore,
+      inlinePayloadThresholdBytes: 4
+    )
+    let queue = try DatabaseQueue(path: databaseURL.path)
+    func representationIDs() throws -> [Int64] {
+      try queue.read { try Int64.fetchAll($0, sql: "SELECT id FROM clipboard_representations ORDER BY id") }
+    }
+
+    let text = Data("text".utf8)
+    let image = Data(repeating: 0xA5, count: 32)
+    let first = historyItem(title: "First", contents: [content(.string, text), content(.png, image)], lastCopiedAt: 100)
+    let inserted = try XCTUnwrap(database.upsertLiveHistoryItem(first))
+    let originalIDs = try representationIDs()
+    let path = try XCTUnwrap(inserted.item.representations.last?.relativePath)
+    try FileManager.default.removeItem(at: payloadStore.rootDirectory.appending(path: path))
+
+    let repeated = try XCTUnwrap(database.upsertLiveHistoryItem(first, replacingItemID: inserted.item.id))
+    XCTAssertFalse(repeated.inserted)
+    XCTAssertEqual(repeated.item.representations.map(\.value), [Data(), Data()])
+    XCTAssertEqual(repeated.item.representations.map(\.size), [text.count, image.count])
+    XCTAssertEqual(try representationIDs(), originalIDs)
+    XCTAssertEqual(try payloadStore.read(relativePath: path), image)
+
+    let reversed = historyItem(title: "Reversed", contents: [content(.png, image), content(.string, text)])
+    let reordered = try XCTUnwrap(database.upsertLiveHistoryItem(reversed))
+    XCTAssertFalse(reordered.inserted)
+    XCTAssertEqual(reordered.item.id, inserted.item.id)
+    XCTAssertEqual(reordered.item.itemHash, inserted.item.itemHash)
+    XCTAssertNotEqual(try representationIDs(), originalIDs)
+    let reversedTypes: [NSPasteboard.PasteboardType] = [.png, .string]
+    XCTAssertEqual(reordered.item.representations.map(\.type), reversedTypes.map(\.rawValue))
+    XCTAssertEqual(try database.item(id: inserted.item.id)?.representations.map(\.value), [image, text])
+  }
+
+  @MainActor
+  func testHistoryArchiveCaptureTrimsRecentWindowWithoutLosingReplacementOrPaging() async throws {
+    let savedLimit = Defaults[.popupRecentPageSize]
+    let savedSortBy = Defaults[.sortBy]
+    let savedChangeCount = Clipboard.shared.changeCount
+    defer {
+      Defaults[.popupRecentPageSize] = savedLimit
+      Defaults[.sortBy] = savedSortBy
+      Clipboard.shared.changeCount = savedChangeCount
+    }
+    Defaults[.popupRecentPageSize] = 2
+    Defaults[.sortBy] = .firstCopiedAt
+    let database = try ArchiveDatabase.open(at: tempDirectory.appending(path: "Archive.sqlite"))
+    try database.importLegacyHistoryItems([historyItem(title: "Pinned", text: "pin", lastCopiedAt: 10, pin: "p")])
+    let store = ArchivePopupHistoryStore(database: database)
+    let history = History(historyStore: RecordingLegacyHistoryStore(items: []), popupHistoryStore: store)
+    try await history.load()
+
+    Clipboard.shared.changeCount = 100
+    history.add(historyItem(title: "First", text: "first", lastCopiedAt: 100))
+    let firstID = try itemID(titled: "First", in: database.archiveSnapshot())
+    Clipboard.shared.changeCount = 200
+    history.add(historyItem(title: "Second", text: "second", lastCopiedAt: 200))
+    Clipboard.shared.changeCount = 300
+    let third = historyItem(title: "Third", text: "third", lastCopiedAt: 300)
+    third.firstCopiedAt = Date(timeIntervalSince1970: 1)
+    history.add(third)
+    XCTAssertEqual(history.unpinnedItems.map(\.title), ["Second", "Third"])
+    XCTAssertEqual(history.pinnedItems.map(\.title), ["Pinned"])
+    XCTAssertTrue(history.hasMoreRecentRows)
+
+    Clipboard.shared.changeCount = 400
+    let modified = historyItem(title: "Updated", contents: [
+      content(.string, Data("updated".utf8)),
+      content(.modified, Data("100".utf8))
+    ], lastCopiedAt: 400)
+    history.add(modified)
+    XCTAssertEqual(history.unpinnedItems.map(\.title), ["First", "Third"])
+    XCTAssertEqual(try database.item(id: firstID)?.representations.first?.value, Data("updated".utf8))
+    XCTAssertEqual(try database.archiveSnapshot().itemCount, 4)
+
+    let loadedMore = await history.loadMoreRecentRows()
+    XCTAssertTrue(loadedMore)
+    XCTAssertEqual(Set(history.unpinnedItems.map(\.title)), ["First", "Second", "Third"])
+    XCTAssertEqual(history.pinnedItems.map(\.title), ["Pinned"])
   }
 
   @MainActor
@@ -1301,7 +1584,7 @@ final class ArchiveDatabaseTests: XCTestCase {
     try await history.load()
 
     XCTAssertEqual(legacyStore.insertCallCount, 0)
-    XCTAssertEqual(history.items.map(\.item.title), ["Live"])
+    XCTAssertEqual(history.items.map(\.title), ["Live"])
     XCTAssertEqual(try database.archiveSnapshot().itemCount, 1)
   }
 
@@ -1316,10 +1599,6 @@ final class ArchiveDatabaseTests: XCTestCase {
     let history = History(historyStore: legacyStore, popupHistoryStore: store)
     try await history.load()
     let removedDecorator = try XCTUnwrap(history.items.first)
-    let thumbnailTask = Task<(), Error> { try await Task.sleep(for: .seconds(60)) }
-    let previewTask = Task<(), Error> { try await Task.sleep(for: .seconds(60)) }
-    removedDecorator.thumbnailImageGenerationTask = thumbnailTask
-    removedDecorator.previewImageGenerationTask = previewTask
     removedDecorator.thumbnailImage = NSImage(size: NSSize(width: 1, height: 1))
     removedDecorator.previewImage = NSImage(size: NSSize(width: 1, height: 1))
 
@@ -1327,17 +1606,16 @@ final class ArchiveDatabaseTests: XCTestCase {
     second.application = "com.example.Second"
     history.add(second)
 
-    XCTAssertTrue(thumbnailTask.isCancelled)
-    XCTAssertTrue(previewTask.isCancelled)
-    XCTAssertNil(removedDecorator.thumbnailImageGenerationTask)
-    XCTAssertNil(removedDecorator.previewImageGenerationTask)
     XCTAssertNil(removedDecorator.thumbnailImage)
     XCTAssertNil(removedDecorator.previewImage)
-    XCTAssertFalse(history.items.contains(removedDecorator))
+    let replacement = try XCTUnwrap(history.items.first)
+    XCTAssertFalse(replacement === removedDecorator)
+    XCTAssertEqual(replacement.id, removedDecorator.id)
 
     let reloadedHistory = History(historyStore: legacyStore, popupHistoryStore: store)
     try await reloadedHistory.load()
-    let reloadedItem = try XCTUnwrap(reloadedHistory.items.first?.item)
+    let reloadedDecorator = try XCTUnwrap(reloadedHistory.items.first)
+    let reloadedItem = try reloadedDecorator.materializeForAction()
     XCTAssertEqual(reloadedHistory.items.count, 1)
     XCTAssertEqual(reloadedItem.firstCopiedAt, Date(timeIntervalSince1970: 99))
     XCTAssertEqual(reloadedItem.lastCopiedAt, Date(timeIntervalSince1970: 200))

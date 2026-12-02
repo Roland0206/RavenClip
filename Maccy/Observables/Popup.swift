@@ -37,6 +37,7 @@ class Popup {
     22
   }
 
+  private(set) var isPresented = false
   var needsResize = false
   var height: CGFloat = 0
   var headerHeight: CGFloat = 0
@@ -73,10 +74,13 @@ class Popup {
   }
 
   func open(height: CGFloat, at popupPosition: PopupPosition = Defaults[.popupPosition]) {
-    AppState.shared.appDelegate?.panel.open(height: height, at: popupPosition)
+    guard let panel = AppState.shared.appDelegate?.panel else { return }
+    panel.open(height: height, at: popupPosition)
+    isPresented = panel.isPresented
   }
 
   func reset() {
+    isPresented = false
     state = .toggle
     KeyboardShortcuts.enable(.popup)
   }

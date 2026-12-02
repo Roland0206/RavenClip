@@ -67,7 +67,8 @@ class HistoryItemDecorator: Identifiable, Hashable, HasVisibility {
   static var previewImageSize: NSSize { NSScreen.forPopup?.visibleFrame.size ?? NSSize(width: 2048, height: 1536) }
   static var thumbnailImageSize: NSSize { NSSize(width: 340, height: Defaults[.imageMaxHeight]) }
 
-  let id = UUID()
+  let id: String
+  let contentRevision = UUID()
 
   var title: String = ""
   var displayTitle: String { title.safeLayoutTitle }
@@ -79,25 +80,29 @@ class HistoryItemDecorator: Identifiable, Hashable, HasVisibility {
     return selectionIndex != -1
   }
   var shortcuts: [KeyShortcut] = []
-  let hasImage: Bool
+  private let knownImage: Bool
+  private var resolvedHandoffImage = false
+  var hasImage: Bool { knownImage || resolvedHandoffImage }
+  var isImagePreviewCandidate: Bool { hasImage || popupRow?.mayHaveHandoffImage == true }
 
-  // Content-backed cached values are safe because duplicate-merge creates a new decorator.
-  @ObservationIgnored private lazy var cachedApplication: String? = resolveApplicationName()
+  @ObservationIgnored private lazy var cachedApplication = resolveApplicationName()
   var application: String? { cachedApplication }
-
-  @ObservationIgnored private lazy var cachedPreviewSourceText = item.previewableText
-  @ObservationIgnored private lazy var cachedPreviewText = String(
-    cachedPreviewSourceText.prefix(PreviewSearchContent.maximumLength)
+  @ObservationIgnored private lazy var cachedApplicationImage = ApplicationImageCache.shared.getImage(
+    bundleIdentifier: applicationBundleIdentifier, universalClipboard: isUniversalClipboard
   )
-  var previewText: String { cachedPreviewText }
+  var applicationImage: ApplicationImage { cachedApplicationImage }
+
+  var previewText: String { String((item?.previewableText ?? title).prefix(PreviewSearchContent.maximumLength)) }
 
   func previewSearchContent(query: String) -> PreviewSearchContent {
-    PreviewSearchContent(text: cachedPreviewSourceText, query: query)
+    PreviewSearchContent(text: item?.previewableText ?? title, query: query)
   }
 
   @MainActor
   func loadPreviewSearchContent(query: String) async -> PreviewSearchContent? {
-    let text = cachedPreviewSourceText
+    let source = await loadPreviewItem()
+    guard !Task.isCancelled else { return nil }
+    let text = source?.previewableText ?? title
     let task = Task.detached(priority: .userInitiated) { () -> PreviewSearchContent? in
       guard !Task.isCancelled else { return nil }
       return PreviewSearchContent(text: text, query: query)
@@ -124,33 +129,34 @@ class HistoryItemDecorator: Identifiable, Hashable, HasVisibility {
     return cachedAccessoryImage
   }
 
-  // Image metadata follows decorator identity; content replacement creates a new decorator.
   @ObservationIgnored private let imageDimensionsExtractor: ImageDimensionsExtractor
-  @ObservationIgnored private var imageDimensionsTask: Task<ImageDimensions?, Never>?
-  @ObservationIgnored private var cachedImageDimensions: ImageDimensions?
+  private(set) var previewImageDimensions: ImageDimensions?
+  private var resolvedImageByteCount: Int?
   @ObservationIgnored private var didLoadImageDimensions = false
-  @ObservationIgnored var previewImageGenerationTask: Task<(), Error>?
-  @ObservationIgnored var thumbnailImageGenerationTask: Task<(), Error>?
-  var previewImage: NSImage?
   var thumbnailImage: NSImage?
-  var applicationImage: ApplicationImage
+  var previewImage: NSImage?
 
-  @ObservationIgnored
-  private(set) lazy var imageSize: String? = item.imageData.map {
-    ByteCountFormatter.string(fromByteCount: Int64($0.count), countStyle: .file)
+  var firstCopiedAt: Date { item?.firstCopiedAt ?? popupRow?.firstCopiedAt ?? .distantPast }
+  var lastCopiedAt: Date { item?.lastCopiedAt ?? popupRow?.lastCopiedAt ?? .distantPast }
+  var numberOfCopies: Int { item?.numberOfCopies ?? popupRow?.numberOfCopies ?? 0 }
+  var pin: String? { item?.pin ?? popupRow?.pin }
+  var isPinned: Bool { pin != nil }
+  var isUnpinned: Bool { pin == nil }
+  private var applicationBundleIdentifier: String? { item?.application ?? popupRow?.applicationBundleIdentifier }
+  private var isUniversalClipboard: Bool { item?.universalClipboard ?? popupRow?.isUniversalClipboard ?? false }
+
+  var imageSize: String? {
+    let size = popupRow?.imageContent?.size ?? resolvedImageByteCount ?? item?.imageData?.count
+    return size.map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) }
   }
 
-  var isPinned: Bool { item.pin != nil }
-  var isUnpinned: Bool { item.pin == nil }
+  func hash(into hasher: inout Hasher) { hasher.combine(id) }
 
-  func hash(into hasher: inout Hasher) {
-    // We need to hash title and attributedTitle, so SwiftUI knows it needs to update the view if they chage
-    hasher.combine(id)
-    hasher.combine(title)
-    hasher.combine(attributedTitle)
-  }
-
-  private(set) var item: HistoryItem
+  let item: HistoryItem?
+  private(set) var popupRow: PopupHistoryRow?
+  @ObservationIgnored private let materialize: (@MainActor () throws -> HistoryItem)?
+  @ObservationIgnored private let materializeForPreview: (@MainActor () async throws -> HistoryItem)?
+  @ObservationIgnored private let loadArchiveImageData: (@MainActor () async throws -> Data?)?
 
   init(
     _ item: HistoryItem,
@@ -159,135 +165,133 @@ class HistoryItemDecorator: Identifiable, Hashable, HasVisibility {
     imageDimensionsExtractor: @escaping ImageDimensionsExtractor = { ImageDimensions(data: $0) }
   ) {
     self.item = item
+    id = "legacy-\(ObjectIdentifier(item))"
     self.shortcuts = shortcuts
-    self.title = item.title
-    self.hasImage = item.imageData != nil
+    title = item.title
+    knownImage = item.hasImageRepresentation
     self.accessoryImageGenerator = accessoryImageGenerator
     self.imageDimensionsExtractor = imageDimensionsExtractor
-    self.applicationImage = ApplicationImageCache.shared.getImage(item: item)
+    materialize = nil
+    materializeForPreview = nil
+    loadArchiveImageData = nil
 
     synchronizeItemPin()
     synchronizeItemTitle()
   }
 
+  init(
+    row: PopupHistoryRow,
+    materialize: @escaping @MainActor () throws -> HistoryItem,
+    materializeForPreview: @escaping @MainActor () async throws -> HistoryItem,
+    loadArchiveImageData: @escaping @MainActor () async throws -> Data?
+  ) {
+    item = nil
+    id = row.id
+    popupRow = row
+    title = row.title
+    knownImage = row.imageContent != nil || row.handoffFileURL?.isJPEGFileURL == true
+    if let pin = row.pin { shortcuts = KeyShortcut.create(character: pin) }
+    accessoryImageGenerator = { ColorImage.from($0) }
+    imageDimensionsExtractor = { ImageDimensions(data: $0) }
+    self.materialize = materialize
+    self.materializeForPreview = materializeForPreview
+    self.loadArchiveImageData = loadArchiveImageData
+  }
+
   @MainActor
-  func ensureThumbnailImage() {
-    guard hasImage else {
-      return
-    }
-    guard thumbnailImage == nil else {
-      return
-    }
-    guard thumbnailImageGenerationTask == nil else {
-      return
-    }
-    thumbnailImageGenerationTask = Task { [weak self] in
-      await self?.generateThumbnailImage()
+  func materializeForAction() throws -> HistoryItem {
+    if let item { return item }
+    guard let materialize else { throw PopupHistoryStoreError.unsupportedRow(id) }
+    return try materialize()
+  }
+
+  func updatePin(_ pin: String?) {
+    item?.pin = pin
+    popupRow?.pin = pin
+    shortcuts = pin.map { KeyShortcut.create(character: $0) } ?? []
+  }
+
+  @MainActor
+  private func loadPreviewItem() async -> HistoryItem? {
+    if let item { return item }
+    do {
+      return try await materializeForPreview?()
+    } catch is CancellationError {
+      return nil
+    } catch {
+      History.shared.logger.error("Failed to load preview payload for \(self.id): \(error.localizedDescription)")
+      return nil
     }
   }
 
   @MainActor
-  func ensurePreviewImage() {
-    guard hasImage else {
-      return
-    }
-    guard previewImage == nil else {
-      return
-    }
-    guard previewImageGenerationTask == nil else {
-      return
-    }
-    previewImageGenerationTask = Task { [weak self] in
-      await self?.generatePreviewImage()
-    }
-  }
-
-  @MainActor
-  func prewarmPreviewContent(includePreviewImage: Bool = false) {
-    _ = previewText
-    _ = application
-
-    if hasImage {
-      ensureThumbnailImage()
-      if includePreviewImage {
-        ensurePreviewImage()
-      }
-    } else {
-      _ = accessoryImage(showColorSwatches: Defaults[.showColorSwatches])
-    }
+  func loadThumbnailImage() async {
+    let size = Self.thumbnailImageSize
+    guard isImagePreviewCandidate, size.height > 0, thumbnailImage == nil else { return }
+    let rendered = await renderImage(to: size)
+    guard !Task.isCancelled else { return }
+    thumbnailImage = rendered?.image
+    if rendered != nil, popupRow?.mayHaveHandoffImage == true { resolvedHandoffImage = true }
   }
 
   @MainActor
   func asyncGetPreviewImage() async -> NSImage? {
-    if let image = previewImage {
-      return image
+    if let previewImage { return previewImage }
+    let result = await renderImage(to: Self.previewImageSize)
+    guard !Task.isCancelled else { return nil }
+    if let result {
+      if popupRow?.mayHaveHandoffImage == true { resolvedHandoffImage = true }
+      previewImageDimensions = result.originalDimensions
+      resolvedImageByteCount = result.originalByteCount
+      didLoadImageDimensions = true
     }
-    ensurePreviewImage()
-    _ = await previewImageGenerationTask?.result
-    return previewImage
+    return result?.image
   }
 
-  func cancelPreviewImageGeneration() {
-    previewImageGenerationTask?.cancel()
-    previewImageGenerationTask = nil
+  @MainActor
+  func releaseThumbnail() {
+    thumbnailImage = nil
   }
 
   @MainActor
   func cleanupImages() {
-    thumbnailImageGenerationTask?.cancel()
-    previewImageGenerationTask?.cancel()
-    thumbnailImageGenerationTask = nil
-    previewImageGenerationTask = nil
-    thumbnailImage?.recache()
-    previewImage?.recache()
-    thumbnailImage = nil
+    releaseThumbnail()
     previewImage = nil
+    PopupImageCache.shared.remove(rowID: id)
   }
 
   @MainActor
-  private func generateThumbnailImage() async {
-    thumbnailImage = await downsampleImage(to: HistoryItemDecorator.thumbnailImageSize)
+  static func purgeImageCache() {
+    PopupImageCache.shared.removeAll()
   }
 
   @MainActor
-  private func generatePreviewImage() async {
-    previewImage = await downsampleImage(to: HistoryItemDecorator.previewImageSize)
-  }
-
-  @MainActor
-  private func downsampleImage(to targetSize: NSSize) async -> NSImage? {
-    guard let data = item.imageData else {
-      return nil
+  private func renderImage(to size: NSSize) async -> PopupImageCache.Rendered? {
+    let key = PopupImageCache.Key(rowID: id, revision: contentRevision, width: Int(size.width), height: Int(size.height))
+    return await PopupImageCache.shared.render(key: key) { [self] in
+      if let item { return item.imageData }
+      do {
+        return try await loadArchiveImageData?()
+      } catch is CancellationError {
+        return nil
+      } catch {
+        History.shared.logger.error("Failed to load image for \(id): \(error.localizedDescription)")
+        return nil
+      }
     }
-
-    let image = await Task.detached(priority: .userInitiated) {
-      NSImage.downsampled(data: data, to: targetSize)
-    }.value
-
-    guard !Task.isCancelled else {
-      return nil
-    }
-
-    return image
   }
 
   @MainActor
   func sizeImages() async {
-    await generatePreviewImage()
-    await generateThumbnailImage()
+    // Legacy callers/tests may explicitly request both sizes.
+    previewImage = await asyncGetPreviewImage()
+    thumbnailImage = await renderImage(to: Self.thumbnailImageSize)?.image
   }
 
   private func resolveApplicationName() -> String? {
-    if item.universalClipboard {
-      return "iCloud"
-    }
-
-    guard let bundle = item.application,
-      let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle)
-    else {
-      return nil
-    }
-
+    if isUniversalClipboard { return "iCloud" }
+    guard let bundle = applicationBundleIdentifier,
+          let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) else { return nil }
     return url.deletingPathExtension().lastPathComponent
   }
 
@@ -325,16 +329,16 @@ class HistoryItemDecorator: Identifiable, Hashable, HasVisibility {
 
   @MainActor
   func togglePin() {
-    item.pin = item.pin == nil ? History.shared.availablePins.randomElement() ?? "" : nil
+    updatePin(pin == nil ? History.shared.availablePins.randomElement() ?? "" : nil)
   }
 
   private func synchronizeItemPin() {
     _ = withObservationTracking {
-      item.pin
+      item?.pin
     } onChange: { [weak self] in
       DispatchQueue.main.async { [weak self] in
         guard let self else { return }
-        if let pin = self.item.pin {
+        if let pin = self.item?.pin {
           self.shortcuts = KeyShortcut.create(character: pin)
         }
         self.synchronizeItemPin()
@@ -344,11 +348,11 @@ class HistoryItemDecorator: Identifiable, Hashable, HasVisibility {
 
   private func synchronizeItemTitle() {
     _ = withObservationTracking {
-      item.title
+      item?.title
     } onChange: { [weak self] in
       DispatchQueue.main.async { [weak self] in
         guard let self else { return }
-        self.title = self.item.title
+        if let title = self.item?.title { self.title = title }
         self.synchronizeItemTitle()
       }
     }
@@ -359,25 +363,119 @@ extension HistoryItemDecorator {
   @MainActor
   func asyncGetImageDimensions() async -> ImageDimensions? {
     if didLoadImageDimensions {
-      return cachedImageDimensions
+      return previewImageDimensions
     }
 
-    if imageDimensionsTask == nil {
-      guard let data = item.imageData else {
-        didLoadImageDimensions = true
-        return nil
-      }
-      let extractor = imageDimensionsExtractor
-      imageDimensionsTask = Task.detached(priority: .utility) {
-        extractor(data)
-      }
+    if item == nil {
+      _ = await asyncGetPreviewImage()
+      return previewImageDimensions
     }
-
-    guard let task = imageDimensionsTask else { return nil }
-    let dimensions = await task.value
-    cachedImageDimensions = dimensions
+    guard let data = item?.imageData else { return nil }
+    let extractor = imageDimensionsExtractor
+    let dimensions = await Task.detached(priority: .utility) { extractor(data) }.value
+    guard !Task.isCancelled else { return nil }
+    previewImageDimensions = dimensions
     didLoadImageDimensions = true
-    imageDimensionsTask = nil
     return dimensions
+  }
+}
+
+@MainActor
+private final class PopupImageCache {
+  static let shared = PopupImageCache()
+  private static let byteLimit = 32 * 1024 * 1024
+
+  struct Key: Hashable {
+    let rowID: String
+    let revision: UUID
+    let width: Int
+    let height: Int
+  }
+
+  struct Rendered {
+    let image: NSImage
+    let cost: Int
+    let originalDimensions: ImageDimensions?
+    let originalByteCount: Int
+  }
+
+  private var entries: [Key: Rendered] = [:]
+  private var leastRecentlyUsed: [Key] = []
+  private var totalCost = 0
+  private var tail: Task<Rendered?, Never>?
+  private var tailID = UUID()
+  private var queued: [UUID: (rowID: String, task: Task<Rendered?, Never>)] = [:]
+
+  func render(key: Key, load: @escaping @MainActor () async -> Data?) async -> Rendered? {
+    guard key.width > 0, key.height > 0, !Task.isCancelled else { return nil }
+    if let image = cached(key) { return image }
+
+    let predecessor = tail
+    let id = UUID()
+    let task = Task { () -> Rendered? in
+      _ = await predecessor?.value
+      defer {
+        queued.removeValue(forKey: id)
+        if tailID == id { tail = nil }
+      }
+      guard !Task.isCancelled else { return nil }
+      if let image = cached(key) { return image }
+      guard let data = await load(), !Task.isCancelled else { return nil }
+      let size = NSSize(width: key.width, height: key.height)
+      let decoded = await Task.detached(priority: .utility) {
+        let image = NSImage.downsampledCGImage(data: data, to: size)
+        let points = image.map { NSImage.thumbnailPointSize(data: data, thumbnail: $0, limit: size) }
+        return (image, ImageDimensions(data: data), points)
+      }.value
+      guard !Task.isCancelled, let cgImage = decoded.0, let points = decoded.2 else { return nil }
+      let rendered = Rendered(
+        image: NSImage(cgImage: cgImage, size: points),
+        cost: cgImage.bytesPerRow * cgImage.height,
+        originalDimensions: decoded.1,
+        originalByteCount: data.count
+      )
+      if rendered.cost <= Self.byteLimit {
+        while totalCost + rendered.cost > Self.byteLimit, let oldest = leastRecentlyUsed.first {
+          remove(oldest)
+        }
+        entries[key] = rendered
+        leastRecentlyUsed.append(key)
+        totalCost += rendered.cost
+      }
+      return rendered
+    }
+    tailID = id
+    tail = task
+    queued[id] = (key.rowID, task)
+    return await withTaskCancellationHandler {
+      await task.value
+    } onCancel: {
+      task.cancel()
+    }
+  }
+
+  func remove(rowID: String) {
+    for job in queued.values where job.rowID == rowID { job.task.cancel() }
+    for key in leastRecentlyUsed.filter({ $0.rowID == rowID }) { remove(key) }
+  }
+
+  func removeAll() {
+    for job in queued.values { job.task.cancel() }
+    entries.removeAll()
+    leastRecentlyUsed.removeAll()
+    totalCost = 0
+  }
+
+  private func cached(_ key: Key) -> Rendered? {
+    guard let rendered = entries[key] else { return nil }
+    leastRecentlyUsed.removeAll { $0 == key }
+    leastRecentlyUsed.append(key)
+    return rendered
+  }
+
+  private func remove(_ key: Key) {
+    guard let removed = entries.removeValue(forKey: key) else { return }
+    totalCost -= removed.cost
+    leastRecentlyUsed.removeAll { $0 == key }
   }
 }

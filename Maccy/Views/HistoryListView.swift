@@ -12,7 +12,7 @@ struct HistoryListView: View {
   @Default(.pinTo) private var pinTo
   @Default(.previewDelay) private var previewDelay
   @Default(.showFooter) private var showFooter
-  @State private var visibleItemIDs: Set<UUID> = []
+  @State private var visibleItemIDs: Set<String> = []
 
   private var pinnedItems: [HistoryItemDecorator] {
     appState.history.pinnedItems.filter(\.isVisible)
@@ -106,7 +106,8 @@ struct HistoryListView: View {
             shouldLoadMoreRecentRowsOnAppear: index >= max(
               unpinnedItems.count - History.recentPagePrefetchDistance,
               0
-            )
+            ),
+            tracksScrollVisibility: true
           )
           .onAppear {
             visibleItemIDs.insert(item.id)
@@ -120,12 +121,6 @@ struct HistoryListView: View {
         .background {
           HistoryListScrollTargetView(
             proxy: proxy,
-            visibleItemIDs: visibleItemIDs
-          )
-        }
-        .background {
-          HistoryListViewportPrewarmView(
-            items: unpinnedItems,
             visibleItemIDs: visibleItemIDs
           )
         }
@@ -180,7 +175,7 @@ struct HistoryListView: View {
 
 private struct HistoryListScrollTargetView: View {
   let proxy: ScrollViewProxy
-  let visibleItemIDs: Set<UUID>
+  let visibleItemIDs: Set<String>
 
   @Environment(AppState.self) private var appState
 
@@ -199,55 +194,6 @@ private struct HistoryListScrollTargetView: View {
         if let selection = appState.navigator.scrollTarget {
           proxy.scrollTo(selection)
           appState.navigator.scrollTarget = nil
-        }
-      }
-  }
-}
-
-private struct HistoryListViewportPrewarmKey: Hashable {
-  var visibleItemIDs: [UUID]
-  var leadSelection: UUID?
-  var isActive: Bool
-}
-
-private struct HistoryListViewportPrewarmView: View {
-  let items: [HistoryItemDecorator]
-  let visibleItemIDs: Set<UUID>
-
-  @Environment(AppState.self) private var appState
-  @Environment(\.scenePhase) private var scenePhase
-
-  private var visibleItems: [HistoryItemDecorator] {
-    items.filter { visibleItemIDs.contains($0.id) }
-  }
-
-  private var prewarmKey: HistoryListViewportPrewarmKey {
-    HistoryListViewportPrewarmKey(
-      visibleItemIDs: visibleItems.map(\.id),
-      leadSelection: appState.navigator.leadSelection,
-      isActive: scenePhase == .active
-    )
-  }
-
-  var body: some View {
-    let key = prewarmKey
-
-    Color.clear
-      .id(key)
-      .task {
-        guard key.isActive, !visibleItems.isEmpty else { return }
-
-        do {
-          try await Task.sleep(for: .milliseconds(250))
-        } catch {
-          return
-        }
-        guard !Task.isCancelled else { return }
-
-        for item in visibleItems.prefix(40) {
-          guard !Task.isCancelled else { return }
-          item.prewarmPreviewContent(includePreviewImage: item.id == key.leadSelection)
-          await Task.yield()
         }
       }
   }

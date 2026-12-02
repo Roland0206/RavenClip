@@ -35,6 +35,7 @@ class AppState: Sendable {
   private let about = About()
   private var settingsWindowController: SettingsWindowController?
   private var archiveModeWindowController: NSWindowController?
+  @ObservationIgnored private var archivePasteTarget: NSRunningApplication?
 
   init(history: History, footer: Footer) {
     self.history = history
@@ -108,10 +109,19 @@ class AppState: Sendable {
 
   @MainActor
   func openArchiveMode() {
+    // The popup is nonactivating; capture the external app before the archive takes focus.
+    if let frontmost = NSWorkspace.shared.frontmostApplication,
+       frontmost.processIdentifier != ProcessInfo.processInfo.processIdentifier {
+      archivePasteTarget = frontmost
+    } else if archiveModeWindowController?.window?.isVisible != true {
+      archivePasteTarget = nil
+    }
+
     if archiveModeWindowController == nil {
-      let hostingController = NSHostingController(rootView: ArchiveModeView())
+      let viewModel = ArchiveModeViewModel(pasteTarget: { [weak self] in self?.archivePasteTarget })
+      let hostingController = NSHostingController(rootView: ArchiveModeView(viewModel: viewModel))
       let window = NSWindow(contentViewController: hostingController)
-      window.title = "Archive Mode"
+      window.title = "Clipboard Archive"
       window.setContentSize(NSSize(width: 900, height: 560))
       window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
       window.identifier = NSUserInterfaceItemIdentifier("org.p0deje.Maccy.archiveMode")
@@ -119,7 +129,7 @@ class AppState: Sendable {
     }
 
     archiveModeWindowController?.showWindow(nil)
-    archiveModeWindowController?.window?.orderFrontRegardless()
+    archiveModeWindowController?.window?.makeKeyAndOrderFront(nil)
     NSApp.activate(ignoringOtherApps: true)
   }
 

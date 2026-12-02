@@ -7,3 +7,10 @@
 "IgnoredPasteboardTypesReset" = "Reset";
 "RegexpTab" = "Regular expressions";
 "IgnoredRegexpsDescription" = "It's possible to ignore certain copies from remembering based on defined regular expressions.";
+"IgnoredRegexpAdd" = "Add rule";
+"IgnoredRegexpRemove" = "Remove rule";
+"IgnoredRegexpLabel" = "Ignore regular expression";
+"IgnoredRegexpSubmitHint" = "Press Return to save the rule.";
+"IgnoredRegexpEmptyError" = "Enter a regular expression. Your changes weren’t saved.";
+"IgnoredRegexpSyntaxError" = "Invalid regular expression. Your changes weren’t saved.";
+"IgnoredRegexpInvalidSavedRule" = "This saved rule is invalid and has no effect. Other valid rules still apply.";

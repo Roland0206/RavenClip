@@ -2,11 +2,16 @@ import Defaults
 import SwiftUI
 
 struct HistoryItemView: View {
+  private static let imagePlaceholder = NSImage(systemSymbolName: "photo", accessibilityDescription: nil)
+
   @Bindable var item: HistoryItemDecorator
   var previous: HistoryItemDecorator?
   var next: HistoryItemDecorator?
   var index: Int
   var shouldLoadMoreRecentRowsOnAppear = false
+  var tracksScrollVisibility = false
+
+  @State private var isInViewport = false
 
   private var visualIndex: Int? {
     if appState.navigator.isMultiSelectInProgress && item.selectionIndex >= 0 {
@@ -31,6 +36,7 @@ struct HistoryItemView: View {
   }
 
   @Default(.autoOpenPreview) private var autoOpenPreview
+  @Default(.imageMaxHeight) private var imageMaxHeight
   @Default(.showColorSwatches) private var showColorSwatches
   @Environment(AppState.self) private var appState
 
@@ -58,15 +64,34 @@ struct HistoryItemView: View {
     )
   }
 
+  private struct ThumbnailRequest: Hashable {
+    let revision: UUID
+    let height: Int
+    let active: Bool
+  }
+
   var body: some View {
-    ListItemView(
+    if #available(macOS 15.0, *), tracksScrollVisibility {
+      row.onScrollVisibilityChange(threshold: 0.01) { isInViewport = $0 }
+    } else {
+      row.onAppear { isInViewport = true }
+    }
+  }
+
+  private var accessoryImage: NSImage? {
+    if item.hasImage { return Self.imagePlaceholder }
+    return item.accessoryImage(showColorSwatches: showColorSwatches)
+  }
+
+  private var row: some View {
+    let loadThumbnail = appState.popup.isPresented && isInViewport && imageMaxHeight > 0
+    let thumbnail = imageMaxHeight > 0 ? item.thumbnailImage : nil
+    return ListItemView(
       id: item.id,
       selectionId: item.id,
       appIcon: item.applicationImage,
-      image: item.thumbnailImage,
-      accessoryImage: item.thumbnailImage != nil
-        ? nil
-        : item.accessoryImage(showColorSwatches: showColorSwatches),
+      image: thumbnail,
+      accessoryImage: thumbnail == nil ? accessoryImage : nil,
       attributedTitle: item.attributedTitle,
       shortcuts: item.shortcuts,
       isSelected: item.isSelected,
@@ -76,8 +101,16 @@ struct HistoryItemView: View {
     ) {
       Text(verbatim: item.displayTitle)
     }
+    .task(id: ThumbnailRequest(revision: item.contentRevision, height: imageMaxHeight, active: loadThumbnail)) {
+      item.releaseThumbnail()
+      guard loadThumbnail else { return }
+      await item.loadThumbnailImage()
+    }
+    .onDisappear {
+      isInViewport = false
+      item.releaseThumbnail()
+    }
     .onAppear {
-      item.ensureThumbnailImage()
       guard shouldLoadMoreRecentRowsOnAppear else { return }
 
       Task {

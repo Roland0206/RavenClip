@@ -32,18 +32,17 @@ struct Get: AppIntent, CustomIntentMigratedAppIntent {
   }
 
   func perform() async throws -> some IntentResult & ReturnsValue<HistoryItemAppEntity> {
-    var item: HistoryItem?
-    if selected {
-      item = AppState.shared.navigator.selection.first?.item
-    } else {
-      let index = number - positionOffset
-      if AppState.shared.history.items.count >= index {
-        item = AppState.shared.history.items[index].item
+    let item = try await MainActor.run {
+      let decorator: HistoryItemDecorator?
+      if selected {
+        decorator = AppState.shared.navigator.selection.first
+      } else {
+        let index = number - positionOffset
+        let items = AppState.shared.history.items
+        decorator = items.indices.contains(index) ? items[index] : nil
       }
-    }
-
-    guard let item else {
-      throw AppIntentError.notFound
+      guard let decorator else { throw AppIntentError.notFound }
+      return try decorator.materializeForAction()
     }
 
     let intentItem = HistoryItemAppEntity()

@@ -2,8 +2,8 @@ import Defaults
 import SwiftUI
 
 private struct PasteStackId: Hashable {
-  var pasteStackId: UUID
-  var itemId: UUID
+  var pasteStackId: String
+  var itemId: String
 
   static func == (lhs: PasteStackId, rhs: PasteStackId) -> Bool {
     return lhs.pasteStackId == rhs.pasteStackId && lhs.itemId == rhs.itemId

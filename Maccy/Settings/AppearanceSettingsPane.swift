@@ -26,7 +26,7 @@ struct AppearanceSettingsPane: View {
 
   private let imageHeightFormatter: NumberFormatter = {
     let formatter = NumberFormatter()
-    formatter.minimum = 1
+    formatter.minimum = 0
     formatter.maximum = 200
     return formatter
   }()
@@ -135,7 +135,7 @@ struct AppearanceSettingsPane: View {
           TextField("", value: $imageHeight, formatter: imageHeightFormatter)
             .frame(width: 120)
             .help(Text("ImageHeightTooltip", tableName: "AppearanceSettings"))
-          Stepper("", value: $imageHeight, in: 1...200)
+          Stepper("", value: $imageHeight, in: 0...200)
             .labelsHidden()
         }
       }

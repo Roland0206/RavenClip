@@ -1,6 +1,6 @@
 # Performance baseline harness
 
-Issue #2 adds a test-only harness for current history load, search, and add paths. It does not change production behavior.
+Issue #2 adds a test-only harness for current history load, search, and add paths. The opt-in XCUI harness below also measures real popup, search, and copy interactions. Neither harness runs in Release builds.
 
 ## What is measured
 
@@ -77,6 +77,46 @@ xcodebuild test \
   CODE_SIGNING_ALLOWED=NO
 rm -f /tmp/maccy-performance-baseline.json
 ```
+
+## Opt-in end-to-end UI baseline
+
+Run in an unlocked, interactive macOS session with a US/QWERTY input source and Accessibility/event-posting permission for the Xcode UI test runner. Reserve test-only Command+Shift+F18 for this run; do not interact with the computer or run other UI tests concurrently. Use the Debug build and leave the archive feature enabled. The preflight handshake fails before sending a hotkey if XCUI did not launch the instrumented build. Use a valid local Xcode development signing configuration for both the app and UI runner; the runner and Debug app need access to the same temporary fixture directory. If macOS rejects the runner, cancel the alert and fix test signing, not Gatekeeper. If an installed copy has the same bundle ID, use a distinct test bundle ID rather than terminating the installed app.
+
+```bash
+result="${TMPDIR:-/tmp}/maccy-ui-performance-$(uuidgen).xcresult"
+config=/tmp/maccy-performance-ui.json
+# Use repetitions:1 for wiring checks; 1...20 are supported.
+( set -o noclobber; printf '%s\n' '{"enabled":true,"repetitions":10}' > "$config" ) || exit 1
+trap 'rm -f "$config"' EXIT
+xcodebuild test \
+  -project Maccy.xcodeproj \
+  -scheme Maccy \
+  -configuration Debug \
+  -destination 'platform=macOS' \
+  -parallel-testing-enabled NO \
+  -only-testing:MaccyUITests/UIPerformanceBaselineTests/testEndToEndPerformanceBaseline \
+  -resultBundlePath "$result" \
+  CODE_SIGN_ENTITLEMENTS= ENABLE_APP_SANDBOX=NO
+xcrun xcresulttool export attachments --path "$result" --output-path "${result%.xcresult}-attachments"
+```
+
+Without the config file, the test skips. Each repetition uses a fresh temporary archive database and payload directory, plus a run-private named pasteboard, not the general clipboard. Fixtures enter via the app's normal pasteboard watcher. The test seeds two text entries and one decodable, uncompressed 1536×1024 RGB TIFF (>4 MiB), then restarts the app with that database. Each repetition also writes distinct ~2 MiB plain text and >4 MiB TIFF payloads in the measured copy steps. This is a small real-UI workload, not a 10k/100k history benchmark.
+
+| CSV operation | Start → observed endpoint | Cold / warm |
+| --- | --- | --- |
+| `hotkeyToSelectable` | Post global test chord through the OS → expected history row is XCUI-hittable in the real panel | First open after app relaunch / later open in same process |
+| `firstKeyAfterIdleToSelectable` | After ≥1 s idle with an empty search field, post one `q` keyboard event to the test app → field contains `q`, unrelated anchor is absent, correct result is hittable | First search in relaunched process / repeat search in same process, both after idle |
+| `largeTextCopyToSelectable`, `largeTIFFCopyToSelectable` | Start external write to private pasteboard with popup already open → newly captured text/image row is identified and hittable | First external capture in process / subsequent same-type capture in same process; TIFF pair starts after its own relaunch |
+
+Every measured endpoint is followed by a real click and verification that the app writes the exact selected payload back to the private board and dismisses the popup. This proof is outside the latency and probe windows; rows appearing without working selection do not pass. Copy latency includes pasteboard write, normal poll interval, capture, and accessibility-visible update; it does not measure continuous responsiveness during ingest. Timings use a monotonic runner clock and include XCUI query/polling overhead, not compositor first paint or app launch. Cold means process-cold for that operation, not OS-cache-cold. Exact results depend on display/session and test runner scheduling.
+
+The `.xcresult` contains `maccy-ui-performance-samples.csv` (all samples) and `maccy-ui-performance-summary.csv` (nearest-rank p50/p95 per operation and temperature, plus highest sampled resident peak in each group). Inspect `n`: with 10 repetitions p95 is the maximum. Raw metrics:
+
+- `archive_payload_bytes`: logical bytes of original inline representations materialized from SQLite and external original representation reads completed by the app. Repeated reads count again; identifiers, derived text/thumbnails, startup/fixture/selection outside the window, and OS disk/page-cache I/O are not counted.
+- `capture_payload_bytes`: original representation bytes returned by pasteboard bulk reads used to build the captured item. Not all pasteboard work is represented (e.g. validation `string(forType:)`, system-side copying, metadata reads).
+- `baseline_resident_bytes`, `sampled_peak_resident_bytes`, `resident_samples`: app-process `MACH_TASK_BASIC_INFO` resident size at start/end and on a background timer targeting 5 ms. Peak is an observed maximum, not a true high-water mark, physical footprint, malloc total, or combined tester/app/pasteboard-daemon memory. Brief spikes may be missed. Probe windows start before posting input and end after XCUI notices readiness; telemetry handshakes are outside the latency timer but their edges bracket the counters and memory samples.
+
+Use these fixture-access overrides only for the isolated Debug test build, not for shipping builds. No XCUI baseline numbers are claimed here. On macOS 27.2.1 / Xcode 27.2, the isolated hosted suite passed (253 tests, 1 opt-in skip, 0 failures); the UI runner did not establish a session. The data below is from the earlier path/proxy harness and is not end-to-end evidence.
 
 ## Baseline run
 

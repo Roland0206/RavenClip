@@ -140,6 +140,11 @@ class HistoryItem {
     return NSAttributedString(html: data, documentAttributes: nil)
   }
 
+  // Test representation presence without opening a Handoff file.
+  var hasImageRepresentation: Bool {
+    contentData([.tiff, .png, .jpeg, .heic]) != nil || universalClipboardImage
+  }
+
   var imageData: Data? {
     var data: Data?
     data = contentData([.tiff, .png, .jpeg, .heic])

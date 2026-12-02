@@ -80,7 +80,7 @@ class HistoryItemDecoratorTests: XCTestCase { // swiftlint:disable:this type_bod
   func testImageSizeUsesOriginalEncodedBytesAndIsNilForText() throws {
     let image = try XCTUnwrap(NSImage(named: "NSInfo"))
     let decorator = historyItemDecorator(image)
-    let data = try XCTUnwrap(decorator.item.imageData)
+    let data = try XCTUnwrap(decorator.item?.imageData)
 
     XCTAssertEqual(
       decorator.imageSize,
@@ -139,14 +139,14 @@ class HistoryItemDecoratorTests: XCTestCase { // swiftlint:disable:this type_bod
 
   func testUnpinnedByDefault() {
     let itemDecorator = historyItemDecorator("foo")
-    XCTAssertNil(itemDecorator.item.pin)
+    XCTAssertNil(itemDecorator.pin)
     XCTAssertFalse(itemDecorator.isPinned)
   }
 
   func testPin() {
     let itemDecorator = historyItemDecorator("foo")
     itemDecorator.togglePin()
-    XCTAssertNotNil(itemDecorator.item.pin)
+    XCTAssertNotNil(itemDecorator.pin)
     XCTAssertTrue(itemDecorator.isPinned)
   }
 
@@ -154,7 +154,7 @@ class HistoryItemDecoratorTests: XCTestCase { // swiftlint:disable:this type_bod
     let itemDecorator = historyItemDecorator("foo")
     itemDecorator.togglePin()
     itemDecorator.togglePin()
-    XCTAssertNil(itemDecorator.item.pin)
+    XCTAssertNil(itemDecorator.pin)
     XCTAssertFalse(itemDecorator.isPinned)
   }
 
@@ -184,8 +184,8 @@ class HistoryItemDecoratorTests: XCTestCase { // swiftlint:disable:this type_bod
 
     XCTAssertEqual(decorator.displayTitle, safeTitle)
     XCTAssertEqual(decorator.attributedTitle, expected)
-    XCTAssertEqual(decorator.item.title, rawTitle)
-    XCTAssertEqual(decorator.item.previewableText, rawTitle)
+    XCTAssertEqual(decorator.item?.title, rawTitle)
+    XCTAssertEqual(decorator.item?.previewableText, rawTitle)
   }
 
   func testHighlightUsesCaseInsensitiveExactQueryInsteadOfFuzzyRanges() {

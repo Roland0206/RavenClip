@@ -16,8 +16,8 @@ struct PreviewItemView: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
-      if item.hasImage {
-        AsyncView<NSImage?, _, _>(id: item.id) {
+      if item.isImagePreviewCandidate {
+        AsyncView<NSImage?, _, _>(id: item.contentRevision) {
           return await item.asyncGetPreviewImage()
         } content: { image in
           if let image = image {
@@ -25,6 +25,9 @@ struct PreviewItemView: View {
               Image(nsImage: image)
                 .resizable()
             }
+          } else if item.popupRow?.mayHaveHandoffImage == true, item.popupRow?.imageContent == nil {
+            SearchablePreviewTextView(item: item, query: searchQuery)
+              .id(item.contentRevision)
           } else {
             previewImage {
               ZStack {
@@ -54,6 +57,7 @@ struct PreviewItemView: View {
         }
       } else {
         SearchablePreviewTextView(item: item, query: searchQuery)
+          .id(item.contentRevision)
       }
 
       Spacer(minLength: 0)
@@ -72,18 +76,10 @@ struct PreviewItemView: View {
         }
       }
 
-      if item.hasImage {
-        AsyncView<ImageDimensions?, _, _>(id: item.id) {
-          await item.asyncGetImageDimensions()
-        } content: { dimensions in
-          if let dimensions {
-            HStack(spacing: 3) {
-              Text("Dimensions", tableName: "PreviewItemView")
-              Text(dimensions.displayValue)
-            }
-          }
-        } placeholder: {
-          EmptyView()
+      if item.hasImage, let dimensions = item.previewImageDimensions {
+        HStack(spacing: 3) {
+          Text("Dimensions", tableName: "PreviewItemView")
+          Text(dimensions.displayValue)
         }
       }
 
@@ -96,19 +92,19 @@ struct PreviewItemView: View {
 
       HStack(spacing: 3) {
         Text("FirstCopyTime", tableName: "PreviewItemView")
-        Text(item.item.firstCopiedAt, style: .date)
-        Text(item.item.firstCopiedAt, style: .time)
+        Text(item.firstCopiedAt, style: .date)
+        Text(item.firstCopiedAt, style: .time)
       }
 
       HStack(spacing: 3) {
         Text("LastCopyTime", tableName: "PreviewItemView")
-        Text(item.item.lastCopiedAt, style: .date)
-        Text(item.item.lastCopiedAt, style: .time)
+        Text(item.lastCopiedAt, style: .date)
+        Text(item.lastCopiedAt, style: .time)
       }
 
       HStack(spacing: 3) {
         Text("NumberOfCopies", tableName: "PreviewItemView")
-        Text(String(item.item.numberOfCopies))
+        Text(String(item.numberOfCopies))
       }
     }
     .controlSize(.small)
@@ -129,9 +125,9 @@ private struct SearchablePreviewTextView: View {
 
   var body: some View {
     PreviewTextView(content: content)
-      .task(id: Request(itemID: item.id, query: query)) {
+      .task(id: Request(itemID: item.contentRevision, query: query)) {
         // Keep typing independent of scanning and highlighting large clipboard entries.
-        if displayedItemID == item.id {
+        if displayedItemID == item.contentRevision {
           do {
             try await Task.sleep(for: .milliseconds(100))
           } catch {
@@ -140,7 +136,7 @@ private struct SearchablePreviewTextView: View {
         }
         guard !Task.isCancelled, let result = await item.loadPreviewSearchContent(query: query) else { return }
         content = result
-        displayedItemID = item.id
+        displayedItemID = item.contentRevision
       }
   }
 }

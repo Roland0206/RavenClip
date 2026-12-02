@@ -5,6 +5,15 @@ import Sauce
 class Clipboard {
   static let shared = Clipboard()
 
+  static var defaultPasteboard: NSPasteboard {
+    #if DEBUG
+    if TestingEnvironment.isEnabled {
+      return NSPasteboard(name: .init(TestingEnvironment.pasteboardName))
+    }
+    #endif
+    return .general
+  }
+
   typealias OnNewCopyHook = (HistoryItem) -> Void
 
   private var onNewCopyHooks: [OnNewCopyHook] = []
@@ -35,10 +44,15 @@ class Clipboard {
   private var enabledTypes: Set<NSPasteboard.PasteboardType> { Defaults[.enabledPasteboardTypes] }
   private var disabledTypes: Set<NSPasteboard.PasteboardType> { supportedTypes.subtracting(enabledTypes) }
 
-  private var sourceApp: NSRunningApplication? { NSWorkspace.shared.frontmostApplication }
+  private let frontmostApplication: () -> NSRunningApplication?
+  private var sourceApp: NSRunningApplication? { frontmostApplication() }
 
-  init(pasteboard: NSPasteboard = .general) {
+  init(
+    pasteboard: NSPasteboard = Clipboard.defaultPasteboard,
+    frontmostApplication: @escaping () -> NSRunningApplication? = { NSWorkspace.shared.frontmostApplication }
+  ) {
     self.pasteboard = pasteboard
+    self.frontmostApplication = frontmostApplication
     changeCount = pasteboard.changeCount
   }
 
@@ -119,10 +133,45 @@ class Clipboard {
     }
   }
 
-  // Based on https://github.com/Clipy/Clipy/blob/develop/Clipy/Sources/Services/PasteService.swift.
+  @MainActor
   func paste() {
-    Accessibility.check()
+    guard Accessibility.authorizePaste() else { return }
+    postPasteKeys()
+  }
 
+  @MainActor
+  func paste(to target: NSRunningApplication?) async {
+    guard Accessibility.authorizePaste() else { return }
+    guard let target, target.processIdentifier != ProcessInfo.processInfo.processIdentifier,
+          await restorePasteFocus(to: target) else {
+      if !Task.isCancelled { PasteNotice.targetUnavailable.show() }
+      return
+    }
+    guard !Task.isCancelled, !target.isTerminated else { return }
+    postPasteKeys(targetPID: target.processIdentifier)
+  }
+
+  @MainActor
+  private func restorePasteFocus(to target: NSRunningApplication) async -> Bool {
+    guard !Task.isCancelled, !target.isTerminated else { return false }
+    let targetPID = target.processIdentifier
+    if sourceApp?.processIdentifier == targetPID { return true }
+    // Let the background target accept activation before sending keys.
+    NSApp.yieldActivation(to: target)
+    guard target.activate(options: []) else { return false }
+    for _ in 0..<20 {
+      if sourceApp?.processIdentifier == targetPID { return true }
+      do {
+        try await Task.sleep(for: .milliseconds(25))
+      } catch {
+        return false
+      }
+    }
+    return sourceApp?.processIdentifier == targetPID
+  }
+
+  // Based on https://github.com/Clipy/Clipy/blob/develop/Clipy/Sources/Services/PasteService.swift.
+  private func postPasteKeys(targetPID: pid_t? = nil) {
     // Add flag that left/right modifier key has been pressed.
     // See https://github.com/TermiT/Flycut/pull/18 for details.
     let cmdFlag = CGEventFlags(rawValue: UInt64(KeyChord.pasteKeyModifiers.rawValue) | 0x000008)
@@ -144,8 +193,13 @@ class Clipboard {
     let keyVUp = CGEvent(keyboardEventSource: source, virtualKey: vCode, keyDown: false)
     keyVDown?.flags = cmdFlag
     keyVUp?.flags = cmdFlag
-    keyVDown?.post(tap: .cgSessionEventTap)
-    keyVUp?.post(tap: .cgSessionEventTap)
+    if let targetPID {
+      keyVDown?.postToPid(targetPID)
+      keyVUp?.postToPid(targetPID)
+    } else {
+      keyVDown?.post(tap: .cgSessionEventTap)
+      keyVUp?.post(tap: .cgSessionEventTap)
+    }
   }
 
   func clear() {
@@ -180,7 +234,8 @@ class Clipboard {
       return
     }
 
-    if let sourceAppBundle = sourceApp?.bundleIdentifier, shouldIgnore(sourceAppBundle) {
+    let sourceAppBundle = sourceApp?.bundleIdentifier
+    if let sourceAppBundle, shouldIgnore(sourceAppBundle) {
       return
     }
 
@@ -211,7 +266,11 @@ class Clipboard {
       }
 
       types.forEach { type in
-        contents.append(HistoryItemContent(type: type.rawValue, value: item.data(forType: type)))
+        let data = item.data(forType: type)
+        #if DEBUG
+        UIPerformanceProbe.shared?.recordCaptureBytes(data?.count ?? 0)
+        #endif
+        contents.append(HistoryItemContent(type: type.rawValue, value: data))
       }
     })
 
@@ -226,7 +285,7 @@ class Clipboard {
       try? History.shared.insertIntoStorage(historyItem)
     }
 
-    historyItem.application = sourceApp?.bundleIdentifier
+    historyItem.application = sourceAppBundle
     historyItem.title = historyItem.generateTitle()
 
     onNewCopyHooks.forEach({ $0(historyItem) })
@@ -273,19 +332,8 @@ class Clipboard {
   }
 
   private func shouldIgnore(_ item: NSPasteboardItem) -> Bool {
-    for regexp in Defaults[.ignoreRegexp] {
-      if let string = item.string(forType: .string) {
-        do {
-          let regex = try NSRegularExpression(pattern: regexp)
-          if regex.numberOfMatches(in: string, range: NSRange(string.startIndex..., in: string)) > 0 {
-            return true
-          }
-        } catch {
-          return false
-        }
-      }
-    }
-    return false
+    guard let string = item.string(forType: .string) else { return false }
+    return IgnoredRegexps.shared.matches(string)
   }
 
   private func isEmptyString(_ item: NSPasteboardItem) -> Bool {
@@ -344,5 +392,58 @@ class Clipboard {
     }
 
     return newContents
+  }
+}
+
+final class IgnoredRegexps {
+  static let shared = IgnoredRegexps()
+
+  enum ValidationError: Error, Equatable {
+    case empty
+    case invalidSyntax
+  }
+
+  private let lock = NSLock()
+  private var patterns: [String] = []
+  private var expressions: [NSRegularExpression] = []
+  private var invalidPatterns: Set<String> = []
+
+  private init() {}
+
+  static func validationError(for pattern: String) -> ValidationError? {
+    if case .failure(let error) = compile(pattern) { return error }
+    return nil
+  }
+
+  func matches(_ string: String) -> Bool {
+    let expressions = snapshot().expressions
+    let range = NSRange(string.startIndex..., in: string)
+    return expressions.contains { $0.firstMatch(in: string, range: range) != nil }
+  }
+
+  var invalidSavedPatterns: Set<String> { snapshot().invalidPatterns }
+
+  private func snapshot() -> (expressions: [NSRegularExpression], invalidPatterns: Set<String>) {
+    lock.withLock {
+      let currentPatterns = Defaults[.ignoreRegexp]
+      if currentPatterns != patterns {
+        patterns = currentPatterns
+        expressions.removeAll()
+        invalidPatterns.removeAll()
+        for pattern in patterns {
+          switch Self.compile(pattern) {
+          case .success(let expression): expressions.append(expression)
+          case .failure: invalidPatterns.insert(pattern)
+          }
+        }
+      }
+      return (expressions, invalidPatterns)
+    }
+  }
+
+  private static func compile(_ pattern: String) -> Result<NSRegularExpression, ValidationError> {
+    guard !pattern.isEmpty else { return .failure(.empty) }
+    guard let expression = try? NSRegularExpression(pattern: pattern) else { return .failure(.invalidSyntax) }
+    return .success(expression)
   }
 }

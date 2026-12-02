@@ -20,6 +20,7 @@ enum SearchStatus: Equatable {
 class History: ItemsContainer { // swiftlint:disable:this type_body_length
   static let shared = History()
   static let recentPagePrefetchDistance = 10
+  private static let archiveSessionLogLimit = 256
 
   let logger = Logger(label: "org.p0deje.Maccy")
 
@@ -34,17 +35,31 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
 
   @MainActor
   var availablePins: [String] {
-    let assignedPins = (try? popupHistoryStore.assignedPins()) ?? Set(all.compactMap(\.item.pin))
+    let assignedPins = (try? popupHistoryStore.assignedPins()) ?? Set(all.compactMap(\.pin))
     return HistoryItem.availablePins(excluding: assignedPins)
   }
 
   var searchQuery: String = "" {
     didSet {
       let query = searchQuery
-      setSearchStatus(query.isEmpty ? .idle : .searching)
+      guard query != oldValue else { return }
+
       searchTask?.cancel()
-      throttler.throttle { [self] in
-        startSearch(query: query)
+      searchTask = nil
+
+      if query.isEmpty {
+        throttler.cancel()
+        for item in all where item.attributedTitle != nil {
+          item.attributedTitle = nil
+        }
+        items = all
+        updateUnpinnedShortcuts()
+        finishSearch(query: query)
+      } else {
+        setSearchStatus(.searching)
+        throttler.throttle { [weak self] in
+          self?.startSearch(query: query)
+        }
       }
     }
   }
@@ -77,11 +92,16 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
   @ObservationIgnored
   private let popupHistoryStore: any PopupHistoryStore
 
+  var activeArchiveStore: ArchivePopupHistoryStore? { popupHistoryStore as? ArchivePopupHistoryStore }
+
   @ObservationIgnored
   private var nextRecentRowsCursor: PopupHistoryPageCursor?
 
   @ObservationIgnored
   private var isLoadingMoreRecentRows = false
+
+  @ObservationIgnored
+  private var preferenceObservers: [Task<Void, Never>] = []
 
   @ObservationIgnored
   private var searchTask: Task<Void, Never>?
@@ -98,6 +118,9 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
   @ObservationIgnored
   private var sessionLog: [Int: HistoryItem] = [:]
 
+  @ObservationIgnored
+  private var archiveSessionLog: [(changeCount: Int, itemID: Int64)] = []
+
   // The distinction between `all` and `items` is the following:
   // - `all` stores all history items, even the ones that are currently hidden by a search
   // - `items` stores only visible history items, updated during a search
@@ -113,45 +136,31 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
       ArchiveDatabaseBootstrap.popupHistoryStoreIfEnabled() ??
       SwiftDataPopupHistoryStore(historyStore: historyStore)
 
-    Task {
-      for await _ in Defaults.updates(.pasteByDefault, initial: false) {
-        updateShortcuts()
+    preferenceObservers = [
+      Task { [weak self] in
+        for await _ in Defaults.updates(.pasteByDefault, initial: false) { self?.updateShortcuts() }
+      },
+      Task { [weak self] in
+        for await _ in Defaults.updates(.sortBy, initial: false) { try? await self?.load() }
+      },
+      Task { [weak self] in
+        for await _ in Defaults.updates(.pinTo, initial: false) { try? await self?.load() }
+      },
+      Task { [weak self] in
+        for await _ in Defaults.updates(.showSpecialSymbols, initial: false) { await self?.updateTitlesForSpecialSymbols() }
       }
-    }
+    ]
+  }
 
-    Task {
-      for await _ in Defaults.updates(.sortBy, initial: false) {
-        try? await load()
-      }
-    }
-
-    Task {
-      for await _ in Defaults.updates(.pinTo, initial: false) {
-        try? await load()
-      }
-    }
-
-    Task {
-      for await _ in Defaults.updates(.showSpecialSymbols, initial: false) {
-        await updateTitlesForSpecialSymbols()
-      }
-    }
-
-    Task {
-      for await _ in Defaults.updates(.imageMaxHeight, initial: false) {
-        for item in items {
-          await item.cleanupImages()
-        }
-      }
-    }
+  deinit {
+    preferenceObservers.forEach { $0.cancel() }
   }
 
   @MainActor
   func load() async throws {
     let page = try popupHistoryStore.loadInitialRows(recentLimit: Defaults[.popupRecentPageSize])
     popupRowsByMaterializedItemID.removeAll()
-    let results = materialize(page.rows)
-    all = sorter.sort(results).map { HistoryItemDecorator($0) }
+    all = sorter.sort(decoratePopupRows(page.rows))
     items = all
     cachedPopupRowIDs = Set(page.rows.map(\.id))
     nextRecentRowsCursor = page.nextRecentCursor
@@ -190,7 +199,7 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
       let page = try popupHistoryStore.loadMoreRecentRows(after: cursor, limit: Defaults[.popupRecentPageSize])
       nextRecentRowsCursor = page.nextCursor
       let newRows = page.rows.filter { cachedPopupRowIDs.insert($0.id).inserted }
-      let decorators = materialize(newRows).map { HistoryItemDecorator($0) }
+      let decorators = decoratePopupRows(newRows)
       appendRecentDecorators(decorators)
       return !decorators.isEmpty
     } catch {
@@ -217,26 +226,47 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
   }
 
   @MainActor
-  private func materialize(_ rows: [PopupHistoryRow]) -> [HistoryItem] {
+  private func decoratePopupRows(_ rows: [PopupHistoryRow]) -> [HistoryItemDecorator] {
     rows.compactMap { row in
       do {
-        let item = try popupHistoryStore.materialize(row)
-        popupRowsByMaterializedItemID[ObjectIdentifier(item)] = row
-        return item
+        return try makePopupDecorator(for: row)
       } catch {
-        logger.error("Failed to materialize history row \(row.id): \(error.localizedDescription)")
+        logger.error("Failed to decorate history row \(row.id): \(error.localizedDescription)")
         return nil
       }
     }
   }
 
   @MainActor
+  func makePopupDecorator(for row: PopupHistoryRow) throws -> HistoryItemDecorator {
+    let store = popupHistoryStore
+    if case .legacy = row.source {
+      let item = try store.materialize(row)
+      popupRowsByMaterializedItemID[ObjectIdentifier(item)] = row
+      return HistoryItemDecorator(item)
+    }
+
+    return HistoryItemDecorator(
+      row: row,
+      materialize: { try store.materialize(row) },
+      materializeForPreview: {
+        if let archive = store as? ArchivePopupHistoryStore {
+          return try await archive.materializeForPreview(row)
+        }
+        return try store.materialize(row)
+      },
+      loadArchiveImageData: {
+        guard let archive = store as? ArchivePopupHistoryStore else { return nil }
+        return try await archive.imageDataForThumbnail(row)
+      }
+    )
+  }
+
+  @MainActor
   private func appendRecentDecorators(_ decorators: [HistoryItemDecorator]) {
     guard !decorators.isEmpty else { return }
 
-    let insertionIndex = all.lastIndex(where: \.isUnpinned).map { all.index(after: $0) } ??
-      all.firstIndex(where: \.isPinned) ?? all.endIndex
-    all.insert(contentsOf: decorators, at: insertionIndex)
+    all = sorter.sort(all + decorators)
     items = all
 
     updateUnpinnedShortcuts()
@@ -316,7 +346,7 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
     } else {
       itemDecorator = HistoryItemDecorator(item)
 
-      let sortedItems = sorter.sort(all.map(\.item) + [item])
+      let sortedItems = sorter.sort(all.compactMap(\.item) + [item])
       if let index = sortedItems.firstIndex(of: item) {
         all.insert(itemDecorator, at: index)
       }
@@ -335,29 +365,43 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
     writeStore: any PopupHistoryWriteStore
   ) -> HistoryItemDecorator {
     do {
-      let replacingRow = isModified(item).flatMap { popupRowsByMaterializedItemID[ObjectIdentifier($0)] }
-      guard let result = try writeStore.upsert(item, replacing: replacingRow) else {
+      let replacingItemID = item.modified.flatMap { modified in
+        archiveSessionLog.last { $0.changeCount == modified }?.itemID
+      }
+      guard let result = try writeStore.upsert(item, replacingArchiveItemID: replacingItemID),
+            case let .archive(itemID) = result.row.source else {
         return HistoryItemDecorator(item)
       }
 
-      let materializedItem = try popupHistoryStore.materialize(result.row)
+      let changeCount = Clipboard.shared.changeCount
+      archiveSessionLog.removeAll { $0.changeCount == changeCount }
+      archiveSessionLog.append((changeCount, itemID))
+      if archiveSessionLog.count > Self.archiveSessionLogLimit {
+        archiveSessionLog.removeFirst()
+      }
+
+      let decorator = try makePopupDecorator(for: result.row)
+      let recentLimit = max(1, Defaults[.popupRecentPageSize], all.lazy.filter(\.isUnpinned).count)
       if let existingIndex = all.firstIndex(where: { popupRow(for: $0)?.id == result.row.id }) {
-        let existingItem = all[existingIndex]
-        cleanup(existingItem)
-        all.remove(at: existingIndex)
-        popupRowsByMaterializedItemID.removeValue(forKey: ObjectIdentifier(existingItem.item))
-      } else if result.inserted {
+        let existing = all.remove(at: existingIndex)
+        cleanup(existing)
+        removeCachedRows(for: [existing])
+      }
+      if result.inserted {
         Task {
-          Notifier.notify(body: materializedItem.title, sound: .write)
+          Notifier.notify(body: result.row.title, sound: .write)
         }
       }
 
-      sessionLog[Clipboard.shared.changeCount] = materializedItem
       cachedPopupRowIDs.insert(result.row.id)
-      let itemDecorator = HistoryItemDecorator(materializedItem)
-      popupRowsByMaterializedItemID[ObjectIdentifier(materializedItem)] = result.row
-      insertMaterializedDecorator(itemDecorator)
-      return itemDecorator
+      insertArchiveDecorator(decorator)
+      trimArchiveRecentRows(to: recentLimit)
+      if searchQuery.isEmpty {
+        items = all
+        updateUnpinnedShortcuts()
+        AppState.shared.popup.needsResize = true
+      }
+      return decorator
     } catch {
       logger.error("Failed to write archive history item: \(error.localizedDescription)")
       return HistoryItemDecorator(item)
@@ -365,21 +409,38 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
   }
 
   @MainActor
-  private func insertMaterializedDecorator(_ itemDecorator: HistoryItemDecorator) {
-    if let pin = itemDecorator.item.pin {
-      itemDecorator.shortcuts = KeyShortcut.create(character: pin)
-    }
+  private func insertArchiveDecorator(_ decorator: HistoryItemDecorator) {
+    let before = sorter.popupOrdering()
+    let index = all.firstIndex { before(decorator, $0) } ?? all.endIndex
+    all.insert(decorator, at: index)
+  }
 
-    let sortedItems = sorter.sort(all.map(\.item) + [itemDecorator.item])
-    if let index = sortedItems.firstIndex(of: itemDecorator.item) {
-      all.insert(itemDecorator, at: index)
-    } else {
-      all.insert(itemDecorator, at: 0)
+  @MainActor
+  private func trimArchiveRecentRows(to limit: Int) {
+    let recent = all.enumerated().compactMap { index, decorator -> (Int, ArchiveRecentPageCursor)? in
+      guard decorator.isUnpinned, let cursor = popupRow(for: decorator)?.archiveRecentCursor else { return nil }
+      return (index, cursor)
     }
+    guard recent.count > limit else { return }
 
-    items = all
-    updateUnpinnedShortcuts()
-    AppState.shared.popup.needsResize = true
+    // Keep the loaded recent window in database order, even when the popup sorts it differently.
+    let byRecency = { (lhs: (Int, ArchiveRecentPageCursor), rhs: (Int, ArchiveRecentPageCursor)) in
+      self.archiveCursorPrecedes(lhs.1, rhs.1)
+    }
+    guard let oldest = recent.min(by: byRecency),
+          let oldestRetained = recent.lazy.filter({ $0.0 != oldest.0 }).min(by: byRecency)?.1 else { return }
+    let evicted = all.remove(at: oldest.0)
+    cleanup(evicted)
+    removeCachedRows(for: [evicted])
+
+    if case let .archive(current) = nextRecentRowsCursor, archiveCursorPrecedes(oldestRetained, current) {
+      return
+    }
+    nextRecentRowsCursor = .archive(oldestRetained)
+  }
+
+  private func archiveCursorPrecedes(_ lhs: ArchiveRecentPageCursor, _ rhs: ArchiveRecentPageCursor) -> Bool {
+    (lhs.lastCopiedAt, lhs.id) < (rhs.lastCopiedAt, rhs.id)
   }
 
   @MainActor
@@ -399,10 +460,12 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
   func clear() {
     withLogging("Clearing history") {
       let unpinnedItems = all.filter(\.isUnpinned)
-      unpinnedItems.forEach(cleanup)
+      (unpinnedItems + items.filter(\.isUnpinned)).forEach(cleanup)
+      HistoryItemDecorator.purgeImageCache()
       removeCachedRows(for: unpinnedItems)
       all.removeAll(where: \.isUnpinned)
       sessionLog.removeValues { $0.pin == nil }
+      // Archive IDs can outlive popup residency; the database ignores tombstoned replacement IDs.
       nextRecentRowsCursor = nil
       items = all
 
@@ -419,11 +482,11 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
   @MainActor
   func clearAll() {
     withLogging("Clearing all history") {
-      all.forEach { item in
-        cleanup(item)
-      }
+      (all + items).forEach(cleanup)
+      HistoryItemDecorator.purgeImageCache()
       all.removeAll()
       sessionLog.removeAll()
+      archiveSessionLog.removeAll()
       popupRowsByMaterializedItemID.removeAll()
       cachedPopupRowIDs.removeAll()
       nextRecentRowsCursor = nil
@@ -443,19 +506,25 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
   func delete(_ item: HistoryItemDecorator?) {
     guard let item else { return }
 
+    (all + items).filter { $0.id == item.id }.forEach(cleanup)
     cleanup(item)
     withLogging("Removing history item") {
       if let row = popupRow(for: item) {
         try? popupHistoryStore.delete(row)
-      } else {
-        try? historyStore.delete(item.item)
+        if case let .archive(itemID) = row.source {
+          archiveSessionLog.removeAll { $0.itemID == itemID }
+        }
+      } else if let legacyItem = item.item {
+        try? historyStore.delete(legacyItem)
       }
     }
 
     all.removeAll { $0 == item }
     items.removeAll { $0 == item }
-    popupRowsByMaterializedItemID.removeValue(forKey: ObjectIdentifier(item.item))
-    sessionLog.removeValues { $0 == item.item }
+    removeCachedRows(for: [item])
+    if let legacyItem = item.item {
+      sessionLog.removeValues { $0 == legacyItem }
+    }
 
     updateUnpinnedShortcuts()
     Task {
@@ -471,123 +540,74 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
   @MainActor
   private func removeCachedRows(for items: [HistoryItemDecorator]) {
     for item in items {
-      if let row = popupRowsByMaterializedItemID.removeValue(forKey: ObjectIdentifier(item.item)) {
-        cachedPopupRowIDs.remove(row.id)
+      if let row = popupRow(for: item) { cachedPopupRowIDs.remove(row.id) }
+      if let legacyItem = item.item {
+        popupRowsByMaterializedItemID.removeValue(forKey: ObjectIdentifier(legacyItem))
       }
     }
   }
 
   @MainActor
   func select(_ item: HistoryItemDecorator?, flags modifierFlags: NSEvent.ModifierFlags) {
-    guard let item else {
-      return
+    guard let item, let payload = payloadForCopy(item, flags: modifierFlags) else { return }
+    AppState.shared.popup.close()
+    Clipboard.shared.copy(payload, removeFormatting: removesFormatting(flags: modifierFlags))
+    if modifierFlags.isEmpty ? Defaults[.pasteByDefault] : HistoryItemAction(modifierFlags) != .copy {
+      Clipboard.shared.paste()
     }
 
-    if modifierFlags.isEmpty {
-      AppState.shared.popup.close()
-      Clipboard.shared.copy(item.item, removeFormatting: Defaults[.removeFormattingByDefault])
-      if Defaults[.pasteByDefault] {
-        Clipboard.shared.paste()
-      }
-    } else {
-      switch HistoryItemAction(modifierFlags) {
-      case .copy:
-        AppState.shared.popup.close()
-        Clipboard.shared.copy(item.item)
-      case .paste:
-        AppState.shared.popup.close()
-        Clipboard.shared.copy(item.item)
-        Clipboard.shared.paste()
-      case .pasteWithoutFormatting:
-        AppState.shared.popup.close()
-        Clipboard.shared.copy(item.item, removeFormatting: true)
-        Clipboard.shared.paste()
-      case .unknown:
-        return
-      }
-    }
-
-    Task {
-      searchQuery = ""
-    }
+    Task { searchQuery = "" }
   }
 
   @MainActor
   func startPasteStack(selection: inout Selection<HistoryItemDecorator>, flags modifierFlags: NSEvent.ModifierFlags) {
-    guard AppState.shared.multiSelectionEnabled else { return }
-    guard let item = selection.first else { return }
+    guard AppState.shared.multiSelectionEnabled,
+          let item = selection.first,
+          let payload = payloadForCopy(item, flags: modifierFlags) else { return }
     PasteStack.initializeIfNeeded()
 
     let stack = PasteStack(items: selection.items, modifierFlags: modifierFlags)
     pasteStack = stack
-
     logger.info("Initialising PasteStack with \(stack.items.count) items")
-    logger.info("Copying \(item.item.title) from PasteStack")
-
-    if modifierFlags.isEmpty {
-      AppState.shared.popup.close()
-      Clipboard.shared.copy(item.item, removeFormatting: Defaults[.removeFormattingByDefault])
-    } else {
-      switch HistoryItemAction(modifierFlags) {
-      case .copy:
-        AppState.shared.popup.close()
-        Clipboard.shared.copy(item.item)
-      case .paste:
-        AppState.shared.popup.close()
-        Clipboard.shared.copy(item.item)
-      case .pasteWithoutFormatting:
-        AppState.shared.popup.close()
-        Clipboard.shared.copy(item.item, removeFormatting: true)
-        Clipboard.shared.paste()
-      case .unknown:
-        return
-      }
+    AppState.shared.popup.close()
+    Clipboard.shared.copy(payload, removeFormatting: removesFormatting(flags: modifierFlags))
+    if HistoryItemAction(modifierFlags) == .pasteWithoutFormatting {
+      Clipboard.shared.paste()
     }
 
-    Task {
-      searchQuery = ""
-    }
+    Task { searchQuery = "" }
   }
 
   func handlePasteStack() {
-    guard let stack = pasteStack else {
-      return
-    }
-
-    guard let pasted = stack.items.first else {
-      pasteStack = nil
-      logger.info("PasteStack is empty")
-      return
-    }
-
-    logger.info("PasteStack pasted \(pasted.item.title)")
-
-    stack.items.removeFirst()
-
-    guard let item = stack.items.first else {
-      pasteStack = nil
-      logger.info("PasteStack is empty")
-      return
-    }
-
-    logger.info("Copying \(item.item.title) from PasteStack. \(stack.items.count) items remaining in stack.")
-
-    Task {
-      if stack.modifierFlags.isEmpty {
-        await Clipboard.shared.copy(item.item, removeFormatting: Defaults[.removeFormattingByDefault])
-      } else {
-        switch HistoryItemAction(stack.modifierFlags) {
-        case .copy:
-          await Clipboard.shared.copy(item.item)
-        case .paste:
-          await Clipboard.shared.copy(item.item)
-        case .pasteWithoutFormatting:
-          await Clipboard.shared.copy(item.item, removeFormatting: true)
-        case .unknown:
-          return
-        }
+    Task { @MainActor in
+      guard let stack = pasteStack else { return }
+      if !stack.items.isEmpty { stack.items.removeFirst() }
+      guard let item = stack.items.first else {
+        pasteStack = nil
+        return
       }
+      guard let payload = payloadForCopy(item, flags: stack.modifierFlags) else {
+        // Do not advance to a different payload or paste stale clipboard contents.
+        interruptPasteStack()
+        return
+      }
+      Clipboard.shared.copy(payload, removeFormatting: removesFormatting(flags: stack.modifierFlags))
     }
+  }
+
+  @MainActor
+  private func payloadForCopy(_ item: HistoryItemDecorator, flags: NSEvent.ModifierFlags) -> HistoryItem? {
+    guard flags.isEmpty || HistoryItemAction(flags) != .unknown else { return nil }
+    do {
+      return try item.materializeForAction()
+    } catch {
+      logger.error("Failed to load clipboard payload for \(item.id): \(error.localizedDescription)")
+      return nil
+    }
+  }
+
+  private func removesFormatting(flags: NSEvent.ModifierFlags) -> Bool {
+    flags.isEmpty ? Defaults[.removeFormattingByDefault] : HistoryItemAction(flags) == .pasteWithoutFormatting
   }
 
   func interruptPasteStack() {
@@ -602,18 +622,23 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
   func togglePin(_ item: HistoryItemDecorator?) {
     guard let item else { return }
 
-    let pin = item.item.pin == nil ? nextAvailablePin() : nil
-    item.item.pin = pin
+    let pin = item.isUnpinned ? nextAvailablePin() : nil
     if let row = popupRow(for: item) {
-      try? popupHistoryStore.setPin(row, pin: pin)
+      do {
+        try popupHistoryStore.setPin(row, pin: pin)
+      } catch {
+        logger.error("Failed to update pin for \(row.id): \(error.localizedDescription)")
+        return
+      }
     }
-
-    let sortedItems = sorter.sort(all.map(\.item))
-    if let currentIndex = all.firstIndex(of: item),
-       let newIndex = sortedItems.firstIndex(of: item.item) {
-      all.remove(at: currentIndex)
-      all.insert(item, at: newIndex)
+    item.updatePin(pin)
+    if let existing = all.first(where: { $0.id == item.id }) {
+      existing.updatePin(pin)
+    } else if pin != nil {
+      all.append(item)
+      cachedPopupRowIDs.insert(item.id)
     }
+    all = sorter.sort(all)
 
     items = all
 
@@ -626,7 +651,7 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
 
   @MainActor
   private func popupRow(for item: HistoryItemDecorator) -> PopupHistoryRow? {
-    popupRowsByMaterializedItemID[ObjectIdentifier(item.item)]
+    item.popupRow ?? item.item.flatMap { popupRowsByMaterializedItemID[ObjectIdentifier($0)] }
   }
 
   @MainActor
@@ -654,16 +679,12 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
 
   @discardableResult
   func cancelSearch() -> Bool {
-    guard searchStatus == .searching else { return false }
-    throttler.cancel()
-    searchTask?.cancel()
-    searchTask = nil
-    setSearchStatus(.idle)
+    guard !searchQuery.isEmpty else { return false }
+    searchQuery = ""
     return true
   }
 
   private func startSearch(query: String) {
-    searchTask?.cancel()
     searchTask = Task { [self] in
       await runSearch(query: query)
     }
@@ -671,13 +692,7 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
 
   @MainActor
   private func runSearch(query: String) async {
-    guard !Task.isCancelled else { return }
-
-    if query.isEmpty {
-      items = all
-      finishSearch(query: query)
-      return
-    }
+    guard !Task.isCancelled, searchQuery == query else { return }
 
     guard let archiveSearchStore = popupHistoryStore as? any ArchiveSearchHistoryStore else {
       let results = search.search(string: query, within: all)
@@ -695,8 +710,8 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
       ))
       guard !Task.isCancelled, searchQuery == query else { return }
 
-      let results = try await archiveSearchStore.materializeSearchRows(page.rows)
-      let decorators = try await decorateSearchResults(results, query: query)
+      let decorators = decoratePopupRows(page.rows)
+      decorators.forEach { $0.highlight(query, []) }
       guard !Task.isCancelled, searchQuery == query else { return }
       items = decorators
       updateUnpinnedShortcuts()
@@ -708,23 +723,6 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
       setSearchStatus(.failed)
       logger.error("Failed to search archive history: \(error.localizedDescription)")
     }
-  }
-
-  @MainActor
-  private func decorateSearchResults(
-    _ results: [(PopupHistoryRow, HistoryItem)], query: String
-  ) async throws -> [HistoryItemDecorator] {
-    var decorators: [HistoryItemDecorator] = []
-    for (row, item) in results {
-      try Task.checkCancellation()
-      guard searchQuery == query else { throw CancellationError() }
-      popupRowsByMaterializedItemID[ObjectIdentifier(item)] = row
-      let decorator = HistoryItemDecorator(item)
-      decorator.highlight(query, [])
-      decorators.append(decorator)
-      await Task.yield()
-    }
-    return decorators
   }
 
   private var archiveSearchMode: ArchiveSearchMode {
@@ -784,7 +782,7 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
 
   private func updateShortcuts() {
     for item in pinnedItems {
-      if let pin = item.item.pin {
+      if let pin = item.pin {
         item.shortcuts = KeyShortcut.create(character: pin)
       }
     }
@@ -794,15 +792,12 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
 
   @MainActor
   private func updateTitlesForSpecialSymbols() {
-    for item in items where item.item.imageData == nil {
-      updateTitle(item: item, title: item.item.generateTitle())
+    for decorator in items where !decorator.hasImage {
+      guard let item = decorator.item else { continue }
+      let title = item.generateTitle()
+      decorator.title = title
+      item.title = title
     }
-  }
-
-  @MainActor
-  private func updateTitle(item: HistoryItemDecorator, title: String) {
-    item.title = title
-    item.item.title = title
   }
 
   private func updateUnpinnedShortcuts() {
