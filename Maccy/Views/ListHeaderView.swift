@@ -22,7 +22,8 @@ struct ListHeaderView: View {
       SearchFieldView(
         placeholder: "search_placeholder",
         query: $searchQuery,
-        status: appState.history.searchStatus
+        status: appState.history.searchStatus,
+        isSearchFocused: searchFocused && scenePhase == .active
       )
         .focused($searchFocused)
         .frame(maxWidth: .infinity)

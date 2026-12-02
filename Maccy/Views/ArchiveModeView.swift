@@ -3,6 +3,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct ArchiveModeView: View {
+  @RavenAppearance private var ravenPalette
   @State private var viewModel: ArchiveModeViewModel
 
   @MainActor
@@ -26,7 +27,8 @@ struct ArchiveModeView: View {
           .frame(minWidth: 320, idealWidth: 400, maxWidth: .infinity)
       }
     }
-    .background(Color(nsColor: .windowBackgroundColor))
+    .background(ravenPalette?.surface ?? Color(nsColor: .windowBackgroundColor))
+    .environment(\.ravenAppearancePalette, ravenPalette)
     .frame(minWidth: 820, minHeight: 540)
     .onKeyPress(.escape) {
       viewModel.cancelSearch() ? .handled : .ignored
@@ -48,6 +50,8 @@ struct ArchiveModeView: View {
 private struct ArchiveModeToolbarView: View {
   @Bindable var viewModel: ArchiveModeViewModel
   @FocusState private var searchFocused: Bool
+  @Environment(\.controlActiveState) private var controlActiveState
+  @Environment(\.ravenAppearancePalette) private var ravenPalette
 
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
@@ -101,7 +105,17 @@ private struct ArchiveModeToolbarView: View {
         }
         .padding(.horizontal, 11)
         .padding(.vertical, 7)
-        .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background {
+          let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+          if let ravenPalette {
+            shape.fill(ravenPalette.field)
+              .overlay {
+                ravenPalette.searchOutline(isFocused: searchFocused && controlActiveState != .inactive)
+              }
+          } else {
+            shape.fill(.quaternary.opacity(0.6))
+          }
+        }
 
         Picker("Item type", selection: $viewModel.contentFilter) {
           Text("All").tag(ArchiveContentFilter.all)
@@ -175,6 +189,7 @@ private struct ArchiveModeActionBar: View {
 
 private struct ArchiveModeResultsView: View {
   @Bindable var viewModel: ArchiveModeViewModel
+  @Environment(\.ravenAppearancePalette) private var ravenPalette
 
   var body: some View {
     VStack(spacing: 0) {
@@ -183,11 +198,12 @@ private struct ArchiveModeResultsView: View {
       ZStack {
         List(selection: $viewModel.selectedRowID) {
           ForEach(viewModel.rows) { row in
-            ArchiveModeRowView(row: row)
+            ArchiveModeRowView(row: row, isSelected: viewModel.selectedRowID == row.id)
               .tag(row.id)
           }
         }
         .listStyle(.inset)
+        .scrollContentBackground(ravenPalette == nil ? .automatic : .hidden)
         .onKeyPress(.return, phases: .down) { press in
           guard press.modifiers.isEmpty, viewModel.canActOnSelection else { return .ignored }
           Task { await viewModel.performPrimaryAction() }
@@ -212,6 +228,7 @@ private struct ArchiveModeResultsView: View {
 
 private struct ArchiveModeResultsHeaderView: View {
   @Bindable var viewModel: ArchiveModeViewModel
+  @Environment(\.ravenAppearancePalette) private var ravenPalette
 
   var body: some View {
     HStack {
@@ -229,17 +246,30 @@ private struct ArchiveModeResultsHeaderView: View {
     }
     .padding(.horizontal, 16)
     .padding(.vertical, 10)
-    .background(Color(nsColor: .controlBackgroundColor))
+    .background(ravenPalette?.field ?? Color(nsColor: .controlBackgroundColor))
   }
 }
 
 private struct ArchiveModeRowView: View {
   let row: PopupHistoryRow
+  let isSelected: Bool
+  @Environment(\.ravenAppearancePalette) private var ravenPalette
 
   var body: some View {
     let title = row.title.safeLayoutTitle
     VStack(alignment: .leading, spacing: 7) {
       HStack(spacing: 8) {
+        if let ravenPalette {
+          Image(systemName: "checkmark")
+            .font(.system(size: 8, weight: .bold))
+            .foregroundStyle(ravenPalette.accent)
+            .frame(width: 14, height: 14)
+            .background(ravenPalette.selection, in: Circle())
+            .opacity(isSelected ? 1 : 0)
+            .accessibilityHidden(true)
+            .allowsHitTesting(false)
+        }
+
         Label(row.isPinned ? "Pinned" : "Recent", systemImage: row.isPinned ? "pin.fill" : "clock")
           .labelStyle(.iconOnly)
           .foregroundStyle(row.isPinned ? Color.accentColor : Color.secondary)
@@ -298,6 +328,7 @@ private struct ArchiveModeBadge: View {
 
 private struct ArchiveModeStatusView: View {
   @Bindable var viewModel: ArchiveModeViewModel
+  @Environment(\.ravenAppearancePalette) private var ravenPalette
 
   var body: some View {
     HStack(spacing: 10) {
@@ -320,7 +351,7 @@ private struct ArchiveModeStatusView: View {
     .controlSize(.small)
     .padding(.horizontal, 16)
     .padding(.vertical, 9)
-    .background(Color(nsColor: .controlBackgroundColor))
+    .background(ravenPalette?.field ?? Color(nsColor: .controlBackgroundColor))
   }
 
   private var statusText: String {
@@ -331,6 +362,7 @@ private struct ArchiveModeStatusView: View {
 
 private struct ArchiveModePreviewView: View {
   @Bindable var viewModel: ArchiveModeViewModel
+  @Environment(\.ravenAppearancePalette) private var ravenPalette
 
   var body: some View {
     VStack(spacing: 0) {
@@ -345,7 +377,7 @@ private struct ArchiveModePreviewView: View {
       }
       .padding(.horizontal, 16)
       .padding(.vertical, 10)
-      .background(Color(nsColor: .controlBackgroundColor))
+      .background(ravenPalette?.field ?? Color(nsColor: .controlBackgroundColor))
 
       ZStack {
         if viewModel.isLoadingPreview {

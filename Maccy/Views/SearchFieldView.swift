@@ -4,15 +4,24 @@ struct SearchFieldView: View {
   var placeholder: LocalizedStringKey
   @Binding var query: String
   var status: SearchStatus = .idle
+  var isSearchFocused = false
 
   @Environment(AppState.self) private var appState
+  @Environment(\.ravenAppearancePalette) private var ravenPalette
 
   var body: some View {
     ZStack {
-      RoundedRectangle(cornerRadius: Popup.cornerRadius, style: .continuous)
-        .fill(Color.secondary)
-        .opacity(0.1)
-        .frame(height: 23)
+      if let ravenPalette {
+        RoundedRectangle(cornerRadius: 10, style: .continuous)
+          .fill(ravenPalette.field)
+          .overlay { ravenPalette.searchOutline(isFocused: isSearchFocused) }
+          .frame(height: 23)
+      } else {
+        RoundedRectangle(cornerRadius: Popup.cornerRadius, style: .continuous)
+          .fill(Color.secondary)
+          .opacity(0.1)
+          .frame(height: 23)
+      }
 
       HStack {
         Image(systemName: "magnifyingglass")

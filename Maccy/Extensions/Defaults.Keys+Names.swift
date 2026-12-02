@@ -113,6 +113,7 @@ extension Defaults.Keys {
   static let popupPosition = Key<PopupPosition>("popupPosition", default: .cursor, suite: preferencesSuite)
   static let popupRecentPageSize = Key<Int>("popupRecentPageSize", default: 200, suite: preferencesSuite)
   static let popupScreen = Key<Int>("popupScreen", default: 0, suite: preferencesSuite)
+  static let useRavenAppearance = Key<Bool>("useRavenAppearance", default: false, suite: preferencesSuite)
   static let previewDelay = Key<Int>("previewDelay", default: 200, suite: preferencesSuite)
   static let autoOpenPreview = Key<Bool>("autoOpenPreview", default: true, suite: preferencesSuite)
   static let removeFormattingByDefault = Key<Bool>(

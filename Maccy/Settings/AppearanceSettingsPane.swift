@@ -171,6 +171,11 @@ struct AppearanceSettingsPane: View {
       }
 
       Settings.Section(title: "") {
+        Defaults.Toggle(key: .useRavenAppearance) {
+          Text("Use Raven appearance")
+        }
+        .help("Use the Raven palette for the popup and Clipboard Archive.")
+
         Defaults.Toggle(key: .showSpecialSymbols) {
           Text("ShowSpecialSymbols", tableName: "AppearanceSettings")
         }

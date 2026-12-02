@@ -46,6 +46,7 @@ struct ListItemView<Title: View, ID: Hashable>: View {
   @Default(.showApplicationIcons) private var showIcons
   @Environment(AppState.self) private var appState
   @Environment(ModifierFlags.self) private var modifierFlags
+  @Environment(\.ravenAppearancePalette) private var ravenPalette
 
   var body: some View {
     HStack(spacing: 0) {
@@ -92,10 +93,10 @@ struct ListItemView<Title: View, ID: Hashable>: View {
             .frame(minWidth: 10, alignment: .center)
             .padding(3)
             .background(
-              Color.secondary.opacity(isSelected ? 0.5 : 0.8),
+              ravenPalette?.field ?? Color.secondary.opacity(isSelected ? 0.5 : 0.8),
               in: Capsule()
             )
-            .foregroundStyle(Color.white)
+            .foregroundStyle(ravenPalette?.text ?? .white)
         }
 
         if !shortcuts.isEmpty {
@@ -114,10 +115,20 @@ struct ListItemView<Title: View, ID: Hashable>: View {
     .frame(minHeight: Popup.itemHeight)
     .id(id)
     .frame(maxWidth: .infinity, alignment: .leading)
-    .foregroundStyle(isSelected ? Color.white : .primary)
-    // macOS 26 broke hovering if no background is present.
-    // The slight opcaity white background is a workaround
-    .background(isSelected ? Color.accentColor.opacity(0.8) : .white.opacity(0.001))
+    .foregroundStyle(isSelected ? (ravenPalette?.text ?? .white) : .primary)
+    // macOS 26 hovering needs a nontransparent background, even for unselected rows.
+    .background(isSelected ? (ravenPalette?.selection ?? Color.accentColor.opacity(0.8)) : .white.opacity(0.001))
+    .overlay(alignment: .leading) {
+      if isSelected, let ravenPalette {
+        Capsule()
+          .fill(ravenPalette.accent)
+          .frame(width: ravenPalette.selectionRailWidth)
+          .padding(.leading, 1)
+          .padding(.vertical, 4)
+          .allowsHitTesting(false)
+          .accessibilityHidden(true)
+      }
+    }
     .clipShape(selectionAppearance.rect(cornerRadius: Popup.cornerRadius))
     .hoverSelectionId(selectionId)
     .help(help ?? "")
