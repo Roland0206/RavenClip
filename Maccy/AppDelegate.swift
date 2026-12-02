@@ -124,6 +124,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     #endif
     disableUnusedGlobalHotkeys()
 
+    ScreenshotShelf.shared.restore()
+    Task {
+      for await _ in Defaults.updates(.ignoreEvents, initial: false) {
+        ScreenshotShelf.shared.capturePauseChanged()
+      }
+    }
+
     panel = FloatingPanel(
       contentRect: NSRect(origin: .zero, size: Defaults[.windowSize]),
       identifier: Bundle.main.bundleIdentifier ?? "org.p0deje.Maccy",

@@ -32,6 +32,7 @@
 		2F6A00072F30000000000005 /* GRDB in Frameworks */ = {isa = PBXBuildFile; productRef = 2F6A00062F30000000000005 /* GRDB */; };
 		2F6A00082F30000000000008 /* AppDelegateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F6A00092F30000000000009 /* AppDelegateTests.swift */; };
 		2F6A00112F30001100000001 /* ArchiveMode.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F6A00102F30001100000001 /* ArchiveMode.swift */; };
+		A31D71B60000000000000003 /* ScreenshotShelfView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A31D71B50000000000000003 /* ScreenshotShelfView.swift */; };
 		2F6A00132F30001100000001 /* ArchiveModeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F6A00122F30001100000001 /* ArchiveModeView.swift */; };
 		2F6A00152F30001100000001 /* ArchiveModeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F6A00142F30001100000001 /* ArchiveModeTests.swift */; };
 		2F8B9DE62C5D6E5D0046EF69 /* NSPoint+DefaultsSerializable.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F8B9DE52C5D6E5D0046EF69 /* NSPoint+DefaultsSerializable.swift */; };
@@ -52,6 +53,8 @@
 		DA05B5152C234DCF006980FE /* HistoryItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA05B5132C234DCF006980FE /* HistoryItem.swift */; };
 		DA083A6E2C42E8E8004259A0 /* NSImage+Resized.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA083A6D2C42E8E8004259A0 /* NSImage+Resized.swift */; };
 		DA0EE7B9204657830025FC60 /* MaccyUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA0EE7B8204657830025FC60 /* MaccyUITests.swift */; };
+		A31D71B60000000000000001 /* ScreenshotShelf.swift in Sources */ = {isa = PBXBuildFile; fileRef = A31D71B50000000000000001 /* ScreenshotShelf.swift */; };
+		A31D71B60000000000000002 /* ScreenshotShelfFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = A31D71B50000000000000002 /* ScreenshotShelfFiles.swift */; };
 		DA0EF1881E444B2A00E58577 /* Clipboard.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA0EF1871E444B2A00E58577 /* Clipboard.swift */; };
 		DA0FFA2A2C8D100C00A66C97 /* ModifierFlags+Description.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA0FFA292C8D0FEC00A66C97 /* ModifierFlags+Description.swift */; };
 		DA13D7CA2C19F52B00FA9E23 /* LaunchAtLogin in Frameworks */ = {isa = PBXBuildFile; productRef = DA13D7C92C19F52B00FA9E23 /* LaunchAtLogin */; };
@@ -90,6 +93,7 @@
 		DA3BCB8E2C3E015000B01BC1 /* ModifierFlags.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA3BCB8D2C3E015000B01BC1 /* ModifierFlags.swift */; };
 		DA3BCB922C3EEC3C00B01BC1 /* History.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA3BCB912C3EEC3C00B01BC1 /* History.swift */; };
 		DA3BCB942C3EECBB00B01BC1 /* HistoryItemDecorator.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA3BCB932C3EECBB00B01BC1 /* HistoryItemDecorator.swift */; };
+		A31D71B60000000000000004 /* ScreenshotShelfTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A31D71B50000000000000004 /* ScreenshotShelfTests.swift */; };
 		DA3CE8001E44A62500B3AA98 /* ClipboardTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA3CE7FF1E44A62500B3AA98 /* ClipboardTests.swift */; };
 		DA3EAE0C2AE30F7500F39108 /* NSApplication+Windows.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA3EAE0B2AE30F7500F39108 /* NSApplication+Windows.swift */; };
 		DA3F1B452C90084600267632 /* Sauce+KeyboardShortcuts.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA3F1B442C90083800267632 /* Sauce+KeyboardShortcuts.swift */; };
@@ -215,6 +219,7 @@
 		2F6A00032F30000000000005 /* ArchiveDatabaseTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArchiveDatabaseTests.swift; sourceTree = "<group>"; };
 		2F6A00092F30000000000009 /* AppDelegateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegateTests.swift; sourceTree = "<group>"; };
 		2F6A00102F30001100000001 /* ArchiveMode.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArchiveMode.swift; sourceTree = "<group>"; };
+		A31D71B50000000000000003 /* ScreenshotShelfView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenshotShelfView.swift; sourceTree = "<group>"; };
 		2F6A00122F30001100000001 /* ArchiveModeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArchiveModeView.swift; sourceTree = "<group>"; };
 		2F6A00142F30001100000001 /* ArchiveModeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArchiveModeTests.swift; sourceTree = "<group>"; };
 		2F8B9DE52C5D6E5D0046EF69 /* NSPoint+DefaultsSerializable.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "NSPoint+DefaultsSerializable.swift"; sourceTree = "<group>"; };
@@ -264,6 +269,8 @@
 		DA0D57852E424784005101AF /* vi */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = vi; path = vi.lproj/Localizable.strings; sourceTree = "<group>"; };
 		DA0EE7B6204657830025FC60 /* MaccyUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = MaccyUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		DA0EE7B8204657830025FC60 /* MaccyUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MaccyUITests.swift; sourceTree = "<group>"; };
+		A31D71B50000000000000001 /* ScreenshotShelf.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenshotShelf.swift; sourceTree = "<group>"; };
+		A31D71B50000000000000002 /* ScreenshotShelfFiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenshotShelfFiles.swift; sourceTree = "<group>"; };
 		DA0EF1871E444B2A00E58577 /* Clipboard.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Clipboard.swift; sourceTree = "<group>"; };
 		DA0FFA292C8D0FEC00A66C97 /* ModifierFlags+Description.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ModifierFlags+Description.swift"; sourceTree = "<group>"; };
 		DA13D7D12C19F91B00FA9E23 /* Defaults.Keys+Names.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Defaults.Keys+Names.swift"; sourceTree = "<group>"; };
@@ -320,6 +327,7 @@
 		DA3BCB8D2C3E015000B01BC1 /* ModifierFlags.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModifierFlags.swift; sourceTree = "<group>"; };
 		DA3BCB912C3EEC3C00B01BC1 /* History.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = History.swift; sourceTree = "<group>"; };
 		DA3BCB932C3EECBB00B01BC1 /* HistoryItemDecorator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryItemDecorator.swift; sourceTree = "<group>"; };
+		A31D71B50000000000000004 /* ScreenshotShelfTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenshotShelfTests.swift; sourceTree = "<group>"; };
 		DA3CE7FF1E44A62500B3AA98 /* ClipboardTests.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = ClipboardTests.swift; sourceTree = "<group>"; };
 		DA3EAE0B2AE30F7500F39108 /* NSApplication+Windows.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "NSApplication+Windows.swift"; sourceTree = "<group>"; };
 		DA3F1B442C90083800267632 /* Sauce+KeyboardShortcuts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sauce+KeyboardShortcuts.swift"; sourceTree = "<group>"; };
@@ -695,6 +703,7 @@
 			isa = PBXGroup;
 			children = (
 				2F1091D62F2B6E8100F5C454 /* AsyncView.swift */,
+				A31D71B50000000000000003 /* ScreenshotShelfView.swift */,
 				2F6A00122F30001100000001 /* ArchiveModeView.swift */,
 				2FF2E94F2E7808420093D72C /* AppImageView.swift */,
 				DAA072DE2C41C63C006DDFD2 /* ConfirmationView.swift */,
@@ -749,6 +758,7 @@
 				2F6A00032F30000000000005 /* ArchiveDatabaseTests.swift */,
 				2F6A00142F30001100000001 /* ArchiveModeTests.swift */,
 				2F4200012F42000000000001 /* AsyncViewTests.swift */,
+				A31D71B50000000000000004 /* ScreenshotShelfTests.swift */,
 				DA3CE7FF1E44A62500B3AA98 /* ClipboardTests.swift */,
 				DAE2850123225BD90080E394 /* ColorImageTests.swift */,
 				DA360DB21E3DF137005C6F6B /* HistoryTests.swift */,
@@ -854,6 +864,8 @@
 				DAB082952A2B7B850053E463 /* AppStoreReview.swift */,
 				2FB5BC9F2CD8F73C008B33F4 /* ApplicationImage.swift */,
 				DA555F072CF0F98F009608BD /* ApplicationImageCache.swift */,
+				A31D71B50000000000000001 /* ScreenshotShelf.swift */,
+				A31D71B50000000000000002 /* ScreenshotShelfFiles.swift */,
 				DA0EF1871E444B2A00E58577 /* Clipboard.swift */,
 				DAE284FF232257D20080E394 /* ColorImage.swift */,
 				DAA54BF92C3C951900B7FDD8 /* FloatingPanel.swift */,
@@ -1102,6 +1114,7 @@
 				2F6A00152F30001100000001 /* ArchiveModeTests.swift in Sources */,
 				2F4200022F42000000000001 /* AsyncViewTests.swift in Sources */,
 				DAFE2DE9268A9B1B00990986 /* HistoryItemTests.swift in Sources */,
+				A31D71B60000000000000004 /* ScreenshotShelfTests.swift in Sources */,
 				DA3CE8001E44A62500B3AA98 /* ClipboardTests.swift in Sources */,
 				DA1EDE432045B35300479723 /* HistoryDecoratorTests.swift in Sources */,
 				2F4600022F46000000000001 /* ImageDimensionsTests.swift in Sources */,
@@ -1119,6 +1132,7 @@
 			files = (
 				2F6A00022F30000000000005 /* ArchiveDatabase.swift in Sources */,
 				2F6A00112F30001100000001 /* ArchiveMode.swift in Sources */,
+				A31D71B60000000000000003 /* ScreenshotShelfView.swift in Sources */,
 				2F6A00132F30001100000001 /* ArchiveModeView.swift in Sources */,
 				DA19691C2C3F3EAC00258481 /* Collection+Surrounding.swift in Sources */,
 				DA1969142C3F11D600258481 /* PreviewItemView.swift in Sources */,
@@ -1164,6 +1178,8 @@
 				2F9B42F12F1A499D006548E5 /* ToolbarView.swift in Sources */,
 				DAA5ACB22C1B3F8800B58513 /* GeneralSettingsPane.swift in Sources */,
 				DA1969122C3F0DD200258481 /* HistoryItemView.swift in Sources */,
+				A31D71B60000000000000001 /* ScreenshotShelf.swift in Sources */,
+				A31D71B60000000000000002 /* ScreenshotShelfFiles.swift in Sources */,
 				DA0EF1881E444B2A00E58577 /* Clipboard.swift in Sources */,
 				DA3F1B452C90084600267632 /* Sauce+KeyboardShortcuts.swift in Sources */,
 				DA689FCC2C1D1D510009B887 /* MenuIcon.swift in Sources */,

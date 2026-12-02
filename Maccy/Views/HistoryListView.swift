@@ -75,6 +75,8 @@ struct HistoryListView: View {
     let scrollBottomPadding = bottomSeparatorVisible ? Popup.verticalSeparatorPadding : bottomPadding
 
     VStack(spacing: 0) {
+      ScreenshotShelfView()
+
       if let stack = appState.history.pasteStack,
          !stack.items.isEmpty {
         PasteStackView(stack: stack)

@@ -81,6 +81,12 @@ other websites as fork releases.
 11. To ignore only the next copy, click on the menu icon with <kbd>OPTION (⌥)</kbd> + <kbd>SHIFT (⇧)</kbd> pressed.
 12. To customize the behavior, check "Preferences…" window, or press <kbd>COMMAND (⌘)</kbd> + <kbd>,</kbd>.
 
+### Temporary Screenshots
+
+In **Settings → General → Screenshots**, turn on **Keep screenshots for one minute** and choose the folder where macOS saves screenshots. New file-saving screenshots (such as <kbd>⇧⌘4</kbd>) appear in **Temporary Screenshots** above history. Click **Copy**, or press <kbd>⌥⌘S</kbd> in the popup to copy the newest one. The shelf is off by default and does not change the clipboard until you copy. Expiry never deletes the screenshot file or adds it to History.
+
+Maccy watches only the chosen folder, not its subfolders. Screenshots must carry macOS screenshot metadata and use a supported, enabled image format. App filters can match the macOS capture agent (`com.apple.screencaptureui`), not the app shown in the screenshot.
+
 ## Advanced
 
 ### Ignore Copied Items

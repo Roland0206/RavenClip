@@ -47,6 +47,51 @@ class ClipboardTests: XCTestCase {
     clipboard.clearHooks()
   }
 
+  @MainActor
+  func testScreenshotFolderBookmarkDeliversNewCaptureToPrivateClipboard() async throws {
+    try XCTSkipUnless(TestingEnvironment.isEnabled && pasteboard.name != .general)
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let shelf = ScreenshotShelf()
+    let saved = Defaults[.screenshotShelfFolderBookmark]
+    defer {
+      shelf.disable()
+      Defaults[.screenshotShelfFolderBookmark] = saved
+    }
+    let png = try XCTUnwrap(image.tiffRepresentation.flatMap { NSBitmapImageRep(data: $0)?.representation(using: .png, properties: [:]) })
+    let marker = try PropertyListSerialization.data(fromPropertyList: true, format: .binary, options: 0)
+    func capture(_ name: String) throws -> URL {
+      let file = folder.appendingPathComponent(name)
+      try png.write(to: file)
+      XCTAssertEqual(marker.withUnsafeBytes { setxattr(file.path, ScreenshotShelfFiles.captureAttribute, $0.baseAddress, $0.count, 0, 0) }, 0)
+      return file
+    }
+    let old = try capture("before.png")
+    Defaults[.screenshotShelfFolderBookmark] = try folder.bookmarkData(options: [.withSecurityScope, .securityScopeAllowOnlyReadAccess])
+    let previousBoardChange = pasteboard.changeCount
+    shelf.restore()
+    XCTAssertTrue(shelf.isEnabled)
+    for name in ["first.png", "second.png"] {
+      _ = try capture(name)
+      let deadline = ContinuousClock.now + .seconds(5)
+      while !shelf.entries.contains(where: { $0.file.url.lastPathComponent == name }), !shelf.needsFolder, ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(50))
+      }
+      XCTAssertTrue(shelf.entries.contains { $0.file.url.lastPathComponent == name }, name)
+    }
+    XCTAssertFalse(shelf.entries.contains { $0.file.url.lastPathComponent == old.lastPathComponent })
+    XCTAssertEqual(pasteboard.changeCount, previousBoardChange)
+    let newest = try XCTUnwrap(shelf.entries.first)
+    let copied = await shelf.copy(newest)
+    XCTAssertTrue(copied)
+    XCTAssertEqual(pasteboard.data(forType: .png), png)
+    XCTAssertTrue(pasteboard.types?.contains(.transient) == true)
+    shelf.disable()
+    XCTAssertTrue(shelf.entries.isEmpty)
+    XCTAssertTrue(FileManager.default.fileExists(atPath: newest.file.url.path))
+  }
+
   func testChangesListenerAndAddHooks() {
     let hookExpectation = expectation(description: "Hook is called")
     clipboard.onNewCopy({ (_: HistoryItem) in

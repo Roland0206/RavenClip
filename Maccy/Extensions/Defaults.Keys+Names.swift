@@ -51,6 +51,8 @@ extension Defaults.Keys {
     "ignoreAllAppsExceptListed", default: false, suite: preferencesSuite
   )
   static let ignoreEvents = Key<Bool>("ignoreEvents", default: false, suite: preferencesSuite)
+  static let screenshotShelfFolderBookmark = Key<Data?>("screenshotShelfFolderBookmark", default: nil,
+                                                         suite: preferencesSuite)
   static let ignoreOnlyNextEvent = Key<Bool>("ignoreOnlyNextEvent", default: false, suite: preferencesSuite)
   static let ignoreRegexp = Key<[String]>("ignoreRegexp", default: [], suite: preferencesSuite)
   static let ignoredApps = Key<[String]>("ignoredApps", default: defaultIgnoredApps, suite: preferencesSuite)

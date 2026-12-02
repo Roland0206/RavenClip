@@ -100,6 +100,10 @@ struct GeneralSettingsPane: View {
         .controlSize(.small)
       }
 
+      Settings.Section(bottomDivider: true, label: { Text("Screenshots") }) {
+        ScreenshotShelfSettingsView()
+      }
+
       Settings.Section(title: "") {
         if let notificationsURL = notificationsURL {
           Link(destination: notificationsURL, label: {

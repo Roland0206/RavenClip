@@ -135,6 +135,17 @@ class Clipboard {
   }
 
   @MainActor
+  func copyShelfScreenshot(_ data: Data, type: NSPasteboard.PasteboardType) -> Bool {
+    let item = NSPasteboardItem()
+    guard item.setData(data, forType: type),
+          item.setString("", forType: .transient),
+          item.setString("", forType: .fromMaccy),
+          item.setString(NSPasteboard.PasteboardType.fromMaccy.rawValue, forType: .source) else { return false }
+    pasteboard.clearContents()
+    return pasteboard.writeObjects([item])
+  }
+
+  @MainActor
   func paste() {
     guard Accessibility.authorizePaste() else { return }
     postPasteKeys()
