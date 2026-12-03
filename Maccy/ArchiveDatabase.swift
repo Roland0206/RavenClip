@@ -157,6 +157,17 @@ struct ArchiveSearchRequest: Equatable, Sendable {
   }
 }
 
+enum ArchiveTextCacheScope: Equatable, Sendable {
+  case recentCount(Int)
+  case recentAge(TimeInterval)
+  case all
+}
+
+struct ArchiveTextCacheUsage: Equatable, Sendable {
+  let itemCount: Int
+  let estimatedBytes: Int64
+}
+
 struct ArchiveSearchPage: Equatable, Sendable {
   let items: [ArchiveItemSnapshot]
   let nextOffset: Int?
@@ -967,6 +978,7 @@ final class ArchiveDatabase {
   private let pool: DatabasePool
   private let payloadStore: ArchivePayloadStore
   private let inlinePayloadThresholdBytes: Int
+  private let textSearchCache = TextSearchCache()
 
   private init(
     pool: DatabasePool,
@@ -1262,6 +1274,35 @@ final class ArchiveDatabase {
     } onCancel: {
       cancellation.cancel()
     }
+  }
+
+  // A cold or warming scope returns no fast results; callers can continue with durable search.
+  func cachedTextSearch(
+    query: String, scope: ArchiveTextCacheScope, limit: Int, prefix: Bool = true
+  ) async throws -> [ArchiveItemSnapshot] {
+    try Task.checkCancellation()
+    let limit = min(limit, 100)
+    guard limit > 0, let match = Self.ftsQuery(for: query, prefix: prefix) else { return [] }
+    return try await textSearchCache.run(scope: scope, archive: pool, coldResult: []) { memory, archive in
+      let ids = try TextSearchCache.matchingIDs(match, limit: limit, in: memory)
+      guard !ids.isEmpty else { return [] }
+      let items = try Self.fetchArchiveItems(
+        archive,
+        sql: """
+          \(Self.popupArchiveItemSelectSQL)
+          WHERE clipboard_items.id IN (\(Self.placeholders(count: ids.count)))
+            AND clipboard_items.deleted_at IS NULL
+          """,
+        arguments: StatementArguments(ids),
+        includePayloads: false
+      )
+      let itemsByID = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
+      return ids.compactMap { itemsByID[$0] }
+    }
+  }
+
+  func warmTextSearchCache(scope: ArchiveTextCacheScope) async throws -> ArchiveTextCacheUsage {
+    try await textSearchCache.warm(scope: scope, archive: pool)
   }
 
   func searchResultItems(ids: [Int64]) async throws -> [ArchiveItemSnapshot] {
@@ -2222,7 +2263,263 @@ final class ArchiveDatabase {
       try createSearchDocumentTriggers(database)
       try rebuildFuzzySearchIndex(database)
     }
+    migrator.registerMigration("v8_text_cache_changes", foreignKeyChecks: .immediate) { db in
+      try TextSearchCache.installChangeJournal(in: db)
+    }
     return migrator
+  }
+
+  private final class TextSearchCache: @unchecked Sendable {
+    private static let journalCapacity = 4_096
+    private let queue = DispatchQueue(label: "org.p0deje.Maccy.archive-text-cache", qos: .userInitiated)
+    private let lock = NSLock()
+    // Admission state is lock-protected; only queue accesses the index itself.
+    private var readyScope: ArchiveTextCacheScope?
+    private var pendingWarms = 0
+    private var index: Index?
+
+    private final class Index {
+      let scope: ArchiveTextCacheScope
+      let database: DatabaseQueue
+      var generation: Int64?
+      var ageCutoff: String?
+
+      init(scope: ArchiveTextCacheScope) throws {
+        self.scope = scope
+        database = try DatabaseQueue()
+        try database.write { db in
+          try db.execute(sql: """
+            CREATE VIRTUAL TABLE text_cache_fts USING fts5(title, body, prefix='2 3 4');
+            CREATE TABLE text_cache_recency (id INTEGER PRIMARY KEY, last_seen_at TEXT NOT NULL);
+            CREATE INDEX text_cache_last_seen_at ON text_cache_recency(last_seen_at);
+            """)
+        }
+      }
+    }
+
+    func warm(scope: ArchiveTextCacheScope, archive: DatabasePool) async throws -> ArchiveTextCacheUsage {
+      try await run(scope: scope, archive: archive, coldResult: nil) { memory, _ in
+        let count = try Int.fetchOne(memory, sql: "SELECT count(*) FROM text_cache_recency") ?? 0
+        let pageCount = try Int64.fetchOne(memory, sql: "PRAGMA page_count") ?? 0
+        let pageSize = try Int64.fetchOne(memory, sql: "PRAGMA page_size") ?? 0
+        return ArchiveTextCacheUsage(itemCount: count, estimatedBytes: pageCount * pageSize)
+      }
+    }
+
+    func run<Value: Sendable>(
+      scope: ArchiveTextCacheScope,
+      archive: DatabasePool,
+      coldResult: Value?,
+      operation: @escaping @Sendable (Database, Database) throws -> Value
+    ) async throws -> Value {
+      let cancellation = ArchiveSearchCancellation()
+      return try await withTaskCancellationHandler {
+        try Task.checkCancellation()
+        let value: Value = try await withCheckedThrowingContinuation { continuation in
+          lock.lock()
+          defer { lock.unlock() }
+          if let coldResult {
+            guard readyScope == scope, pendingWarms == 0 else {
+              continuation.resume(returning: coldResult)
+              return
+            }
+          } else {
+            pendingWarms += 1
+          }
+
+          queue.async { [self] in
+            let result = Result {
+              try cancellation.check()
+              if index?.scope != scope {
+                index = nil
+              }
+              let current = try index ?? Index(scope: scope)
+              let value = try archive.read { disk in
+                let generation = try Int64.fetchOne(
+                  disk, sql: "SELECT COALESCE(MAX(generation), 0) FROM archive_text_cache_changes"
+                ) ?? 0
+                let cutoff = Self.ageCutoff(for: scope)
+                if current.generation != generation || current.ageCutoff != cutoff {
+                  try current.database.write { memory in
+                    try Self.synchronize(
+                      current, generation: generation, cutoff: cutoff,
+                      disk: disk, memory: memory, cancellation: cancellation
+                    )
+                    try cancellation.check()
+                  }
+                  current.generation = generation
+                  current.ageCutoff = cutoff
+                }
+                try cancellation.check()
+                let value = try current.database.read { memory in try operation(memory, disk) }
+                try cancellation.check()
+                return value
+              }
+              index = current
+              return value
+            }
+            // Cancellation rolls back an unfinished index write. Keep the last consistent generation.
+            if case .failure(let error) = result, !(error is CancellationError) { index = nil }
+            lock.lock()
+            readyScope = index?.scope
+            if coldResult == nil { pendingWarms -= 1 }
+            lock.unlock()
+            continuation.resume(with: result)
+          }
+        }
+        try Task.checkCancellation()
+        return value
+      } onCancel: {
+        cancellation.cancel()
+      }
+    }
+
+    private static func ageCutoff(for scope: ArchiveTextCacheScope) -> String? {
+      guard case .recentAge(let age) = scope else { return nil }
+      let seconds = age.isFinite ? max(age, 0) : 0
+      return ArchiveDatabase.archiveTimestamp(Date().addingTimeInterval(-seconds))
+    }
+
+    private static func synchronize(
+      _ index: Index, generation: Int64, cutoff: String?,
+      disk: Database, memory: Database, cancellation: ArchiveSearchCancellation
+    ) throws {
+      let scope = index.scope
+      guard let previous = index.generation, generation >= previous,
+            generation - previous <= Int64(journalCapacity),
+            cutoff.map({ $0 >= (index.ageCutoff ?? $0) }) ?? true else {
+        // A journal gap or backwards clock requires a fresh scope snapshot.
+        try memory.execute(sql: "DELETE FROM text_cache_fts; DELETE FROM text_cache_recency")
+        var sql = documentSQL
+        var arguments: StatementArguments = []
+        if let cutoff {
+          sql += " AND clipboard_items.last_seen_at >= ?"
+          arguments += [cutoff]
+        }
+        if case .recentCount(let count) = scope {
+          sql += " ORDER BY clipboard_items.last_seen_at DESC, clipboard_items.id DESC LIMIT ?"
+          arguments += [max(count, 0)]
+        }
+        let rows = try Row.fetchCursor(disk, sql: sql, arguments: arguments)
+        while let row = try rows.next() {
+          try cancellation.check()
+          try insertDocument(row, in: memory)
+        }
+        return
+      }
+
+      if let cutoff, cutoff != index.ageCutoff {
+        try memory.execute(sql: """
+          DELETE FROM text_cache_fts WHERE rowid IN (SELECT id FROM text_cache_recency WHERE last_seen_at < ?);
+          DELETE FROM text_cache_recency WHERE last_seen_at < ?;
+          """, arguments: [cutoff, cutoff])
+      }
+      guard generation != previous else { return }
+
+      var changed = Set(try Int64.fetchAll(disk, sql: """
+        SELECT DISTINCT item_id FROM archive_text_cache_changes WHERE generation > ?
+        """, arguments: [previous]))
+      if case .recentCount(let count) = scope {
+        let selected = Set(try Int64.fetchAll(disk, sql: """
+          SELECT id FROM clipboard_items WHERE deleted_at IS NULL
+          ORDER BY last_seen_at DESC, id DESC LIMIT ?
+          """, arguments: [max(count, 0)]))
+        let indexed = Set(try Int64.fetchAll(memory, sql: "SELECT id FROM text_cache_recency"))
+        for id in indexed.subtracting(selected) {
+          try cancellation.check()
+          try deleteDocument(id, from: memory)
+        }
+        // Untouched items can enter after a newer item leaves the count window.
+        changed.formIntersection(selected)
+        changed.formUnion(selected.subtracting(indexed))
+      }
+
+      var sql = documentSQL + " AND clipboard_items.id = ?"
+      if cutoff != nil { sql += " AND clipboard_items.last_seen_at >= ?" }
+      let statement = try disk.cachedStatement(sql: sql)
+      for id in changed {
+        try cancellation.check()
+        try deleteDocument(id, from: memory)
+        var arguments: StatementArguments = [id]
+        if let cutoff { arguments += [cutoff] }
+        if let row = try Row.fetchOne(statement, arguments: arguments) {
+          try insertDocument(row, in: memory)
+        }
+      }
+    }
+
+    private static let documentSQL = """
+      SELECT clipboard_items.id, clipboard_items.last_seen_at,
+        pins.title AS pin_title, clipboard_search_documents.title AS document_title,
+        clipboard_search_documents.text AS body
+      FROM clipboard_items
+      LEFT JOIN pins ON pins.item_id = clipboard_items.id
+      LEFT JOIN clipboard_search_documents ON clipboard_search_documents.item_id = clipboard_items.id
+      WHERE clipboard_items.deleted_at IS NULL
+      """
+
+    private static func insertDocument(_ row: Row, in db: Database) throws {
+      let id: Int64 = row["id"]
+      let lastSeenAt: String = row["last_seen_at"]
+      let body: String? = row["body"]
+      var seen: Set<String> = []
+      // Search documents are retention-filtered; the display title can outlive a redacted document.
+      let titles: [String?] = [row["pin_title"], row["document_title"]]
+      let title = titles.compactMap { $0 }.filter { seen.insert($0).inserted }.joined(separator: " ")
+      try db.execute(sql: "INSERT INTO text_cache_fts(rowid, title, body) VALUES (?, ?, ?)",
+                     arguments: [id, title, body])
+      try db.execute(sql: "INSERT INTO text_cache_recency(id, last_seen_at) VALUES (?, ?)",
+                     arguments: [id, lastSeenAt])
+    }
+
+    private static func deleteDocument(_ id: Int64, from db: Database) throws {
+      try db.execute(sql: "DELETE FROM text_cache_fts WHERE rowid = ?", arguments: [id])
+      try db.execute(sql: "DELETE FROM text_cache_recency WHERE id = ?", arguments: [id])
+    }
+
+    static func matchingIDs(_ match: String, limit: Int, in db: Database) throws -> [Int64] {
+      let sql = """
+        SELECT rowid FROM text_cache_fts WHERE text_cache_fts MATCH ?
+        ORDER BY bm25(text_cache_fts, 10.0, 1.0), rowid DESC LIMIT ?
+        """
+      let titleIDs = try Int64.fetchAll(db, sql: sql, arguments: ["title : (\(match))", limit])
+      guard titleIDs.count < limit else { return titleIDs }
+      let titleSet = Set(titleIDs)
+      let widerIDs = try Int64.fetchAll(db, sql: sql, arguments: [match, limit])
+      return titleIDs + widerIDs.lazy.filter { !titleSet.contains($0) }.prefix(limit - titleIDs.count)
+    }
+
+    static func installChangeJournal(in db: Database) throws {
+      // Fixed-size ring. WAL readers see both revisions and document changes atomically,
+      // including writes made by bootstrap/maintenance through another connection.
+      try db.execute(sql: """
+        CREATE TABLE archive_text_cache_changes (
+          slot INTEGER PRIMARY KEY,
+          generation INTEGER NOT NULL UNIQUE,
+          item_id INTEGER NOT NULL
+        )
+        """)
+      for (table, id, updates) in [
+        ("clipboard_items", "id", "last_seen_at, deleted_at"),
+        ("clipboard_search_documents", "item_id", "title, text"),
+        ("pins", "item_id", "title"),
+      ] {
+        for (event, reference) in [("INSERT", "new"), ("UPDATE OF \(updates)", "new"), ("DELETE", "old")] {
+          let name = event.split(separator: " ")[0].lowercased()
+          try db.execute(sql: """
+            CREATE TRIGGER archive_text_cache_\(table)_\(name) AFTER \(event) ON \(table) BEGIN
+              INSERT INTO archive_text_cache_changes (slot, generation, item_id)
+              VALUES (
+                ((SELECT COALESCE(MAX(generation), 0) FROM archive_text_cache_changes) + 1) % \(journalCapacity),
+                (SELECT COALESCE(MAX(generation), 0) FROM archive_text_cache_changes) + 1,
+                \(reference).\(id)
+              )
+              ON CONFLICT(slot) DO UPDATE SET generation = excluded.generation, item_id = excluded.item_id;
+            END
+            """)
+        }
+      }
+    }
   }
 
   private static func createInitialSchema(_ db: Database) throws {

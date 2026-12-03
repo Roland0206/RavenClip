@@ -43,7 +43,12 @@ struct IgnoreRegexpsSettingsView: View {
           removeSelection()
         }
         .accessibilityLabel(Text(.init("IgnoredRegexpRemove", defaultValue: "Remove rule", table: "IgnoreSettings")))
-      }.frame(width: 50)
+      }
+      .frame(width: 50)
+      .settingHelp(
+        Text("RegexpTab", tableName: "IgnoreSettings"),
+        Text("Ignore copied text that matches any saved pattern. Use + to add or − to remove a rule. Press Return to save a valid edit; an invalid edit does not replace the saved rule.")
+      )
 
       Text("IgnoredRegexpsDescription", tableName: "IgnoreSettings")
         .fixedSize(horizontal: false, vertical: true)

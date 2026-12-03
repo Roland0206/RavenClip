@@ -37,11 +37,17 @@ struct IgnorePasteboardTypesSettingsView: View {
             ignoredPasteboardTypes.insert("xxx.yyy.zzz")
             focus = "xxx.yyy.zzz"
           }
+          .accessibilityLabel(Text("Add pasteboard type"))
           Button("", systemImage: "minus") {
             remove(selection)
           }
+          .accessibilityLabel(Text("Remove pasteboard type"))
         }
         .frame(width: 50)
+        SettingInfoButton(
+          title: Text("PasteboardTypesTab", tableName: "IgnoreSettings"),
+          explanation: Text("Ignore copies that carry one of these type identifiers. Use + or − to add or remove a type. Press Return after editing an identifier.")
+        )
 
         Spacer()
 
@@ -50,6 +56,10 @@ struct IgnorePasteboardTypesSettingsView: View {
         } label: {
           Text("IgnoredPasteboardTypesReset", tableName: "IgnoreSettings")
         }
+        .settingHelp(
+          Text("IgnoredPasteboardTypesReset", tableName: "IgnoreSettings"),
+          Text("Restore the default list of ignored pasteboard types. This replaces any custom entries.")
+        )
       }
 
       Text("IgnoredPasteboardTypesDescription", tableName: "IgnoreSettings")

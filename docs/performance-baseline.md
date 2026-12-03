@@ -4,7 +4,7 @@ Issue #2 adds a test-only harness for current history load, search, and add path
 
 ## What is measured
 
-`MaccyTests/PerformanceBaselineTests.swift` generates synthetic history at these supported sizes:
+`MaccyTests/PerformanceBaselineTests.swift` generates synthetic history at these default sizes:
 
 - 200 items
 - 1,000 items
@@ -21,6 +21,9 @@ For each configured size, the harness records CSV rows for:
 - `Search.fuzzy`
 - `Search.regexp`
 - `Search.mixed`
+- `ArchiveSearch.exact`, `ArchiveSearch.prefix`, `ArchiveSearch.fuzzy`, `ArchiveSearch.regexp`
+- `SearchCache.build.Latest200`, `SearchCache.build.All`
+- `SearchCache.prefix.Latest200`, `SearchCache.prefix.All`
 - `History.add.unique`
 - `History.add.duplicate`
 
@@ -29,6 +32,8 @@ Each row includes elapsed milliseconds, resident-memory delta, output count, dup
 `Popup.firstPaintProxy.*` is a test-only SwiftUI layout/display proxy for the popup list using an `NSHostingView` at the default 450×800 window size. It does not open the production floating panel or change app behavior.
 
 `*.archivePopup` rows import synthetic history into a temporary archive DB, then measure popup open through pinned + first recent page DTOs. They should return at most `popupRecentPageSize` rows (default 200), so 10k/100k runs show bounded popup load versus full legacy history load.
+
+`SearchCache.build.*` times one cold build per scope. `SearchCache.prefix.*` times eight warm queries per scope with up to 24 results; the measurement includes reading result metadata, not payloads. RSS deltas reflect the whole test process, including allocator reuse. These rows exclude search scheduling, selection, and drawing.
 
 ## Synthetic data controls
 

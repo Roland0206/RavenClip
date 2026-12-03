@@ -35,6 +35,141 @@ final class ArchiveDatabaseTests: XCTestCase {
     try super.tearDownWithError()
   }
 
+  @MainActor
+  func testCachedTextSearchWarmsCountAgeAndAllScopes() async throws {
+    let database = try ArchiveDatabase.open(at: tempDirectory.appending(path: "Archive.sqlite"))
+    let now = Date().timeIntervalSince1970
+    _ = try database.importLegacyHistoryItems([
+      historyItem(title: "Archive notes", text: "recent title", lastCopiedAt: now - 60),
+      historyItem(title: "Body only", text: "archive in recent body", lastCopiedAt: now - 30),
+      historyItem(title: "Old notes", text: String(repeating: "earlier ", count: 2_000) + "deepNeedle",
+                  lastCopiedAt: now - 3_600),
+    ])
+
+    let cold = try await database.cachedTextSearch(query: "archive", scope: .all, limit: 10)
+    XCTAssertTrue(cold.isEmpty)
+    let countUsage = try await database.warmTextSearchCache(scope: .recentCount(1))
+    XCTAssertEqual(countUsage.itemCount, 1)
+    XCTAssertGreaterThan(countUsage.estimatedBytes, 0)
+    let recent = try await database.cachedTextSearch(query: "arch", scope: .recentCount(1), limit: 10)
+    XCTAssertEqual(itemTitles(recent), ["Body only"])
+    let exact = try await database.cachedTextSearch(query: "arch", scope: .recentCount(1), limit: 10, prefix: false)
+    XCTAssertTrue(exact.isEmpty)
+
+    let age = ArchiveTextCacheScope.recentAge(600)
+    let ageUsage = try await database.warmTextSearchCache(scope: age)
+    XCTAssertEqual(ageUsage.itemCount, 2)
+    let prefix = try await database.cachedTextSearch(query: "\"Arch\"", scope: age, limit: 10)
+    XCTAssertEqual(itemTitles(prefix), ["Archive notes", "Body only"])
+    let oldByAge = try await database.cachedTextSearch(query: "deepNeedle", scope: age, limit: 10)
+    XCTAssertTrue(oldByAge.isEmpty)
+
+    let allUsage = try await database.warmTextSearchCache(scope: .all)
+    let repeatedUsage = try await database.warmTextSearchCache(scope: .all)
+    XCTAssertEqual(allUsage.itemCount, 3)
+    XCTAssertEqual(allUsage, repeatedUsage)
+    let deep = try await database.cachedTextSearch(query: "DÉEPNÉEDLE", scope: .all, limit: 1, prefix: false)
+    let item = try XCTUnwrap(deep.first)
+    XCTAssertEqual(item.title, "Old notes")
+    XCTAssertNil(item.searchText)
+    let representation = try XCTUnwrap(item.representations.first)
+    XCTAssertEqual(representation.type, NSPasteboard.PasteboardType.string.rawValue)
+    XCTAssertGreaterThan(representation.size, 10_000)
+    XCTAssertTrue(representation.value.isEmpty)
+
+    _ = try await database.warmTextSearchCache(scope: age)
+    let discardedAll = try await database.cachedTextSearch(query: "deepNeedle", scope: .all, limit: 1)
+    XCTAssertTrue(discardedAll.isEmpty)
+  }
+
+  @MainActor
+  func testCachedTextSearchReconcilesCommittedWritesFromAnotherArchiveDatabase() async throws {
+    let url = tempDirectory.appending(path: "Archive.sqlite")
+    let reader = try ArchiveDatabase.open(at: url)
+    let writer = try ArchiveDatabase.open(at: url)
+    _ = try writer.importLegacyHistoryItems([
+      historyItem(title: "Older", text: "olderBody", lastCopiedAt: 100),
+      historyItem(title: "Newest", text: "newestBody", lastCopiedAt: 200),
+    ])
+    let scope = ArchiveTextCacheScope.recentCount(1)
+    _ = try await reader.warmTextSearchCache(scope: scope)
+    let olderID = try itemID(titled: "Older", in: writer.archiveSnapshot())
+    let copied = try writer.upsertLiveHistoryItem(historyItem(title: "Older", text: "olderBody", lastCopiedAt: 300))
+    XCTAssertEqual(copied?.item.id, olderID)
+    XCTAssertEqual(copied?.inserted, false)
+    try writer.setPin(itemID: olderID, pin: "a", title: "PinnedAlias")
+    let pinned = try await reader.cachedTextSearch(query: "pinnedAlias", scope: scope, limit: 2)
+    XCTAssertEqual(pinned.map(\.id), [olderID])
+    XCTAssertEqual(pinned.first?.pinKey, "a")
+    try writer.setPin(itemID: olderID, pin: "b", title: "RenamedAlias")
+    let priorAlias = try await reader.cachedTextSearch(query: "pinnedAlias", scope: scope, limit: 2)
+    let renamed = try await reader.cachedTextSearch(query: "renamedAlias", scope: scope, limit: 2)
+    XCTAssertTrue(priorAlias.isEmpty)
+    XCTAssertEqual(renamed.first?.pinKey, "b")
+
+    try writer.softDeleteItem(id: olderID)
+    let deleted = try await reader.cachedTextSearch(query: "olderBody", scope: scope, limit: 2)
+    let backfilled = try await reader.cachedTextSearch(query: "newestBody", scope: scope, limit: 2)
+    XCTAssertTrue(deleted.isEmpty)
+    XCTAssertEqual(itemTitles(backfilled), ["Newest"])
+  }
+
+  @MainActor
+  func testCachedTextSearchDropsRedactedDocumentEvenWhenItemStillExists() async throws {
+    let url = tempDirectory.appending(path: "Archive.sqlite")
+    let reader = try ArchiveDatabase.open(at: url)
+    let maintenance = try ArchiveDatabase.open(at: url)
+    _ = try reader.importLegacyHistoryItems([
+      historyItem(title: "Binary Holder", contents: [
+        content(.string, Data("redactedToken".utf8)),
+        content(.png, Data("binaryToken".utf8)),
+      ], lastCopiedAt: 100),
+    ])
+    _ = try await reader.warmTextSearchCache(scope: .all)
+    let before = try await reader.cachedTextSearch(query: "redactedToken", scope: .all, limit: 10)
+    XCTAssertEqual(before.first?.representations.count, 2)
+    let binary = try await reader.cachedTextSearch(query: "binaryToken", scope: .all, limit: 10)
+    XCTAssertTrue(binary.isEmpty)
+
+    let report = try maintenance.performRetentionMaintenance(
+      configuration: ArchiveRetentionConfiguration(plainText: .sevenDays, images: .forever, vacuumPageCount: 0),
+      now: Date(timeIntervalSince1970: 100 + 8 * 24 * 60 * 60),
+      batchLimit: 10
+    )
+    XCTAssertEqual(report.expiredRepresentationsDeleted, 1)
+    let redacted = try await reader.cachedTextSearch(query: "redactedToken", scope: .all, limit: 10)
+    XCTAssertTrue(redacted.isEmpty)
+    let redactedTitle = try await reader.cachedTextSearch(query: "Binary Holder", scope: .all, limit: 10)
+    XCTAssertTrue(redactedTitle.isEmpty)
+    let id = try XCTUnwrap(before.first?.id)
+    let retained = try reader.item(id: id)
+    XCTAssertEqual(retained?.representations.map(\.type), [NSPasteboard.PasteboardType.png.rawValue])
+  }
+
+  @MainActor
+  func testCachedTextSearchRebuildsAfterBoundedChangeJournalWraps() async throws {
+    let url = tempDirectory.appending(path: "Archive.sqlite")
+    let database = try ArchiveDatabase.open(at: url)
+    _ = try database.importLegacyHistoryItems([historyItem(title: "Live", text: "oldBody", lastCopiedAt: 100)])
+    let scope = ArchiveTextCacheScope.recentCount(1)
+    _ = try await database.warmTextSearchCache(scope: scope)
+    let id = try itemID(titled: "Live", in: database.archiveSnapshot())
+    try database.replaceSearchDocument(itemID: id, title: "Live", text: "newBody")
+    let anotherConnection = try DatabaseQueue(path: url.path)
+    let journalCount = try await anotherConnection.write { db in
+      try db.execute(sql: """
+        WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 4096)
+        INSERT INTO clipboard_items (deleted_at) SELECT '2000-01-01T00:00:00.000Z' FROM n
+        """)
+      return try Int.fetchOne(db, sql: "SELECT count(*) FROM archive_text_cache_changes")
+    }
+    XCTAssertEqual(journalCount, 4096)
+    let old = try await database.cachedTextSearch(query: "oldBody", scope: scope, limit: 1)
+    let current = try await database.cachedTextSearch(query: "newBody", scope: scope, limit: 1)
+    XCTAssertTrue(old.isEmpty)
+    XCTAssertEqual(current.map(\.id), [id])
+  }
+
   func testArchiveDatabaseFeatureDefaultsToEnabled() {
     XCTAssertTrue(ArchiveDatabaseFeature.isEnabled(arguments: [], environment: [:]))
   }

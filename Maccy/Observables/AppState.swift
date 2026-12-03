@@ -41,7 +41,9 @@ class AppState: Sendable {
     self.history = history
     self.footer = footer
     popup = Popup()
-    navigator = NavigationManager(history: history, footer: footer)
+    let navigation = NavigationManager(history: history, footer: footer)
+    navigator = navigation
+    history.searchNavigator = navigation
     preview = SlideoutController(
       onContentResize: { contentWidth in
         Defaults[.windowSize].width = contentWidth
@@ -55,6 +57,7 @@ class AppState: Sendable {
 
   @MainActor
   func select(flags modifierFlags: NSEvent.ModifierFlags) {
+    guard !history.isAwaitingSearchResults else { return }
     if !navigator.selection.isEmpty {
       if navigator.isMultiSelectInProgress {
         navigator.isManualMultiSelect = false
@@ -69,7 +72,7 @@ class AppState: Sendable {
       } else {
         item.action()
       }
-    } else {
+    } else if history.searchStatus != .failed {
       Clipboard.shared.copyInMaccy(history.searchQuery)
       history.searchQuery = ""
     }

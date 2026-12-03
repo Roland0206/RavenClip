@@ -10,6 +10,14 @@ The unpinned item limit defaults to **Unlimited** (`0`). Age-based retention sti
 - Files: 30 days
 - Other / unknown binary: 7 days
 
+## Search cache
+
+**Settings → Storage → Search cache** keeps indexed title and body text ready for fast popup search. Choose the latest N items (default: 200), the last N hours or days by most recent copy, or all history. All items takes longer to warm up and uses more RAM; the pane shows an estimate. Changing the cache scope does not change paging, retention, or what gets captured. The cache doesn't load original image, file, or formatted payloads. Normal archive search still runs across both cached and uncached history.
+
+Exact search uses whole tokens. Fuzzy can show cached prefix matches first, then add archive matches, including typos. Archive results keep your current selection when it is still visible. Regexp and Mixed use the normal archive path. Opening the popup checks for a new copy after showing the window; background polling and all capture filters still apply.
+
+## Capture exclusions
+
 Maccy never archives items ignored by existing privacy controls:
 
 - `org.nspasteboard.TransientType`

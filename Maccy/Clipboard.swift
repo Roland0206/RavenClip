@@ -20,6 +20,7 @@ class Clipboard {
   var changeCount: Int
 
   private let pasteboard: NSPasteboard
+  private var pendingPopupRefresh: (changeCount: Int, sourceBundleIdentifier: String?)?
 
   private var timer: Timer?
 
@@ -222,14 +223,40 @@ class Clipboard {
     pasteboard.clearContents()
   }
 
+  @MainActor
+  func preparePopupRefresh() -> Int? {
+    let generation = pasteboard.changeCount
+    guard generation != changeCount else { return nil }
+
+    // The timer may consume this generation before the queued refresh does.
+    if pendingPopupRefresh?.changeCount != generation {
+      pendingPopupRefresh = (generation, sourceApp?.bundleIdentifier)
+    }
+    return generation
+  }
+
+  @MainActor
+  func refreshAfterPopupOpen(changeCount generation: Int) {
+    guard pendingPopupRefresh?.changeCount == generation else { return }
+    capturePasteboardChanges(expectedChangeCount: generation)
+  }
+
   @objc
   @MainActor
   func checkForChangesInPasteboard() {
-    guard pasteboard.changeCount != changeCount else {
-      return
-    }
+    capturePasteboardChanges()
+  }
 
-    changeCount = pasteboard.changeCount
+  @MainActor
+  private func capturePasteboardChanges(expectedChangeCount: Int? = nil) {
+    let generation = pasteboard.changeCount
+    let popupRefresh = pendingPopupRefresh
+    pendingPopupRefresh = nil
+    guard generation != changeCount,
+          expectedChangeCount == nil || generation == expectedChangeCount else { return }
+
+    let usesPopupSource = popupRefresh?.changeCount == generation
+    changeCount = generation
 
     if shouldSkipCurrentCopy() {
       return
@@ -246,7 +273,7 @@ class Clipboard {
       return
     }
 
-    let destination = sourceApp?.bundleIdentifier
+    let destination = usesPopupSource ? popupRefresh?.sourceBundleIdentifier : sourceApp?.bundleIdentifier
     if let destination, shouldIgnore(destination) { return }
     if destination == nil && Defaults[.ignoreAllAppsExceptListed] { return }
 
@@ -292,9 +319,8 @@ class Clipboard {
       }
     })
 
-    guard !contents.isEmpty else {
-      return
-    }
+    guard !contents.isEmpty,
+          !usesPopupSource || pasteboard.changeCount == generation else { return }
 
     let historyItem = HistoryItem(contents: contents)
 

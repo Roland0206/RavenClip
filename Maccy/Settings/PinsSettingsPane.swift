@@ -153,7 +153,11 @@ struct PinsSettingsPane: View {
         appState.history.delete(item)
       }
 
-      Text("PinCustomizationDescription", tableName: "PinsSettings")
+      Text("Edit pinned items")
+        .settingHelp(
+          Text("Edit pinned items"),
+          Text("Double-click a field to edit it. Key selects the pin from the popup. Alias changes the display title only. Content changes the copied or pasted text and removes rich formatting. Images and files cannot be edited here.")
+        )
         .maccySettingsMutedText()
         .controlSize(.small)
     }

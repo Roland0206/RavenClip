@@ -295,6 +295,117 @@ class ClipboardTests: XCTestCase {
   }
 
   @MainActor
+  func testPopupRefreshUsesPreOpenSourceAndSharesChangeCountWithPoll() throws {
+    try XCTSkipUnless(TestingEnvironment.isEnabled)
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    let source = NSRunningApplication.current
+    let sourceID = try XCTUnwrap(source.bundleIdentifier)
+    var frontmost: NSRunningApplication? = source
+    let reader = Clipboard(pasteboard: board, frontmostApplication: { frontmost })
+    var captured: [String?] = []
+    reader.onNewCopy { captured.append($0.application) }
+    Defaults[.enabledPasteboardTypes] = [.string]
+    Defaults[.ignoreRegexp] = []
+    Defaults[.ignoredApps] = [sourceID]
+    Defaults[.ignoreAllAppsExceptListed] = true
+    XCTAssertNil(reader.preparePopupRefresh())
+
+    for (index, pollFirst) in [false, true].enumerated() {
+      frontmost = source
+      board.clearContents()
+      XCTAssertTrue(board.setString("popup refresh fixture", forType: .string))
+      let generation = try XCTUnwrap(reader.preparePopupRefresh())
+      XCTAssertEqual(captured.count, index)
+
+      frontmost = nil
+      if pollFirst {
+        reader.checkForChangesInPasteboard()
+        XCTAssertEqual(captured.count, index + 1)
+        reader.refreshAfterPopupOpen(changeCount: generation)
+      } else {
+        reader.refreshAfterPopupOpen(changeCount: generation)
+        XCTAssertEqual(captured.count, index + 1)
+        reader.checkForChangesInPasteboard()
+      }
+      XCTAssertEqual(captured.count, index + 1)
+      XCTAssertNil(reader.preparePopupRefresh())
+    }
+    XCTAssertEqual(captured, [sourceID, sourceID])
+  }
+
+  @MainActor
+  func testPopupRefreshDoesNotReuseSourceAfterTransientRestoration() throws {
+    try XCTSkipUnless(TestingEnvironment.isEnabled)
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    var frontmost: NSRunningApplication? = .current
+    let reader = Clipboard(pasteboard: board, frontmostApplication: { frontmost })
+    var captured: [HistoryItem] = []
+    reader.onNewCopy { captured.append($0) }
+    Defaults[.enabledPasteboardTypes] = [.string]
+    Defaults[.ignoredApps] = []
+    Defaults[.ignoreRegexp] = []
+
+    let transient = NSPasteboardItem()
+    transient.setString("ephemeral fixture", forType: .string)
+    transient.setData(Data(), forType: .transient)
+    board.clearContents()
+    XCTAssertTrue(board.writeObjects([transient]))
+    let generation = try XCTUnwrap(reader.preparePopupRefresh())
+    frontmost = nil
+    board.clearContents()
+    XCTAssertTrue(board.setString("restored fixture", forType: .string))
+
+    reader.refreshAfterPopupOpen(changeCount: generation)
+    XCTAssertTrue(captured.isEmpty)
+    reader.checkForChangesInPasteboard()
+    XCTAssertEqual(captured.map(\.text), ["restored fixture"])
+    XCTAssertNil(captured.first?.application)
+  }
+
+  @MainActor
+  func testPopupRefreshKeepsPrivacyVetoesAndWriterHint() throws {
+    try XCTSkipUnless(TestingEnvironment.isEnabled)
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    let source = NSRunningApplication.current
+    let sourceID = try XCTUnwrap(source.bundleIdentifier)
+    let writer = "org.example.Writer"
+    var frontmost: NSRunningApplication?
+    let reader = Clipboard(pasteboard: board, frontmostApplication: { frontmost })
+    var captured: [String?] = []
+    reader.onNewCopy { captured.append($0.application) }
+    Defaults[.enabledPasteboardTypes] = [.string]
+    Defaults[.ignoreRegexp] = []
+
+    func refresh(source beforeOpen: NSRunningApplication?, transient: Bool = false) throws {
+      frontmost = beforeOpen
+      let item = NSPasteboardItem()
+      item.setString("writer hint fixture", forType: .string)
+      item.setString(writer, forType: .source)
+      if transient { item.setData(Data(), forType: .transient) }
+      board.clearContents()
+      XCTAssertTrue(board.writeObjects([item]))
+      let generation = try XCTUnwrap(reader.preparePopupRefresh())
+      frontmost = beforeOpen == nil ? source : nil
+      reader.refreshAfterPopupOpen(changeCount: generation)
+    }
+
+    Defaults[.ignoredApps] = [sourceID]
+    try refresh(source: source)
+    Defaults[.ignoredApps] = [writer]
+    try refresh(source: source)
+    Defaults[.ignoreAllAppsExceptListed] = true
+    Defaults[.ignoredApps] = [sourceID, writer]
+    try refresh(source: nil)
+    try refresh(source: source, transient: true)
+    XCTAssertTrue(captured.isEmpty)
+    try refresh(source: source)
+    XCTAssertEqual(captured, [writer])
+  }
+
+  @MainActor
   func testTransientPasteThenRestoredRichItemDoesNotCaptureDictation() throws {
     let board = NSPasteboard.withUniqueName()
     defer { board.releaseGlobally() }

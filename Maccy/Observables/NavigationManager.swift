@@ -209,6 +209,19 @@ class NavigationManager { // swiftlint:disable:this type_body_length
     extendSelection(from: fromItem, to: toItem, isRange: isRange)
   }
 
+  func reconcileSearchSelection() {
+    // Do not redirect a pending Return or replace a manual multi-selection
+    // when the slower archive results arrive.
+    let byID = Dictionary(uniqueKeysWithValues: history.visibleItems.map { ($0.id, $0) })
+    let retained = selection.items.compactMap { byID[$0.id] }
+    guard !retained.isEmpty else {
+      if footer.selectedItem == nil && !pasteStackSelected { highlightFirst() }
+      return
+    }
+    selection = Selection(items: retained)
+    leadHistoryItem = leadHistoryItem.flatMap { byID[$0.id] } ?? retained.first
+  }
+
   func highlightFirst() {
     if let item = history.firstVisibleItem {
       selectFromKeyboardNavigation(item: item)

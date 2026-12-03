@@ -233,6 +233,62 @@ class SearchTests: XCTestCase {
     XCTAssertEqual(search("m"), [])
   }
 
+  @MainActor
+  func testArchiveSearchPublishesFastMatchesAndKeepsSelectionWhenArchiveFinishes() async throws {
+    Defaults[.searchMode] = .fuzzy
+    let store = ControlledSearchStore()
+    let history = History(popupHistoryStore: store)
+    let state = AppState(history: history, footer: Footer())
+    let first = store.makeRow("needle newest")
+    let second = store.makeRow("needle second")
+    let older = store.makeRow("needle older")
+    store.fastRows = [first, second]
+    history.searchQuery = "nee"
+
+    try await waitFor { history.items.map(\.id) == [first.id, second.id] }
+    XCTAssertEqual(history.searchStatus, .searching)
+    XCTAssertEqual(state.navigator.leadSelection, first.id)
+    state.navigator.select(id: second.id)
+    store.completeArchive(with: [older, first])
+
+    try await waitFor { history.searchStatus == .succeeded }
+    XCTAssertEqual(history.items.map(\.id), [first.id, second.id, older.id])
+    XCTAssertEqual(state.navigator.leadSelection, second.id)
+    let currentSecond = try XCTUnwrap(history.items.first { $0.id == second.id })
+    XCTAssertTrue(state.navigator.selection.first === currentSecond)
+  }
+
+  @MainActor
+  func testClearingQueryRejectsLateFastAndArchiveResults() async throws {
+    Defaults[.searchMode] = .exact
+    let store = ControlledSearchStore()
+    store.holdFastResults = true
+    let history = History(popupHistoryStore: store)
+    let stale = store.makeRow("stale item")
+    history.searchQuery = "stale"
+    try await waitFor { store.waitingForFast && store.waitingForArchive }
+    XCTAssertTrue(history.isAwaitingSearchResults)
+    XCTAssertTrue(history.cancelSearch())
+    store.completeFast(with: [stale])
+    store.completeArchive(with: [stale])
+    await Task.yield()
+    await Task.yield()
+    XCTAssertTrue(history.items.isEmpty)
+    XCTAssertEqual(history.searchStatus, .idle)
+  }
+
+  @MainActor
+  private func waitFor(_ predicate: () -> Bool) async throws {
+    let clock = ContinuousClock()
+    let deadline = clock.now + .seconds(2)
+    while !predicate() {
+      guard clock.now < deadline else { throw TestTimeout() }
+      try await Task.sleep(for: .milliseconds(5))
+    }
+  }
+
+  private struct TestTimeout: Error {}
+
   private func search(_ string: String) -> [Search.SearchResult] {
     return Search().search(string: string, within: items)
   }
@@ -261,4 +317,67 @@ class SearchTests: XCTestCase {
 
     return item
   }
+}
+
+@MainActor
+private final class ControlledSearchStore: ArchiveSearchHistoryStore {
+  var fastRows: [PopupHistoryRow] = []
+  var holdFastResults = false
+  private var fastContinuation: CheckedContinuation<[PopupHistoryRow], Never>?
+  private var archiveContinuation: CheckedContinuation<[PopupHistoryRow], Never>?
+  private var archiveRows: [PopupHistoryRow]?
+  var waitingForFast: Bool { fastContinuation != nil }
+  var waitingForArchive: Bool { archiveContinuation != nil }
+
+  func makeRow(_ title: String) -> PopupHistoryRow {
+    let item = HistoryItem(contents: [HistoryItemContent(type: "public.utf8-plain-text", value: Data(title.utf8))])
+    item.title = title
+    return PopupHistoryRow(legacyItem: item)
+  }
+
+  func cachedTextSearch(query: String, scope: ArchiveTextCacheScope, limit: Int, prefix: Bool) async throws -> [PopupHistoryRow] {
+    if !holdFastResults { return fastRows }
+    return await withCheckedContinuation { fastContinuation = $0 }
+  }
+
+  func search(_ request: ArchiveSearchRequest) async throws -> PopupHistorySearchPage {
+    let rows: [PopupHistoryRow]
+    if let archiveRows {
+      rows = archiveRows
+    } else {
+      rows = await withCheckedContinuation { archiveContinuation = $0 }
+    }
+    return PopupHistorySearchPage(rows: rows, nextOffset: nil)
+  }
+
+  func completeFast(with rows: [PopupHistoryRow]) {
+    fastContinuation?.resume(returning: rows)
+    fastContinuation = nil
+    holdFastResults = false
+    fastRows = rows
+  }
+
+  func completeArchive(with rows: [PopupHistoryRow]) {
+    archiveContinuation?.resume(returning: rows)
+    archiveContinuation = nil
+    archiveRows = rows
+  }
+
+  func loadInitialRows(recentLimit: Int) throws -> PopupHistoryPage {
+    PopupHistoryPage(pinnedRows: [], recentRows: [])
+  }
+
+  func loadMoreRecentRows(after cursor: PopupHistoryPageCursor, limit: Int) throws -> PopupHistoryRecentPage {
+    PopupHistoryRecentPage(rows: [], nextCursor: nil)
+  }
+
+  func materialize(_ row: PopupHistoryRow) throws -> HistoryItem {
+    try XCTUnwrap(row.materializeLegacyItem())
+  }
+
+  func assignedPins() throws -> Set<String> { [] }
+  func delete(_ row: PopupHistoryRow) throws {}
+  func deleteUnpinned() throws {}
+  func deleteAll() throws {}
+  func setPin(_ row: PopupHistoryRow, pin: String?) throws {}
 }

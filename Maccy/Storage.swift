@@ -181,10 +181,15 @@ protocol PopupHistoryStore {
 @MainActor
 protocol ArchiveSearchHistoryStore: PopupHistoryStore {
   func search(_ request: ArchiveSearchRequest) async throws -> PopupHistorySearchPage
+  func cachedTextSearch(query: String, scope: ArchiveTextCacheScope, limit: Int, prefix: Bool) async throws -> [PopupHistoryRow]
   func materializeSearchRows(_ rows: [PopupHistoryRow]) async throws -> [(PopupHistoryRow, HistoryItem)]
 }
 
 extension ArchiveSearchHistoryStore {
+  func cachedTextSearch(query: String, scope: ArchiveTextCacheScope, limit: Int, prefix: Bool) async throws -> [PopupHistoryRow] {
+    []
+  }
+
   func materializeSearchRows(_ rows: [PopupHistoryRow]) async throws -> [(PopupHistoryRow, HistoryItem)] {
     var results: [(PopupHistoryRow, HistoryItem)] = []
     for row in rows {
@@ -291,6 +296,16 @@ struct ArchivePopupHistoryStore: PopupHistoryStore, ArchiveSearchHistoryStore, P
 
   nonisolated func storageUsage() async throws -> ArchiveStorageUsage {
     try await database.storageUsage()
+  }
+
+  nonisolated func warmTextSearchCache(scope: ArchiveTextCacheScope) async throws -> ArchiveTextCacheUsage {
+    try await database.warmTextSearchCache(scope: scope)
+  }
+
+  @MainActor
+  func cachedTextSearch(query: String, scope: ArchiveTextCacheScope, limit: Int, prefix: Bool) async throws -> [PopupHistoryRow] {
+    try await database.cachedTextSearch(query: query, scope: scope, limit: limit, prefix: prefix)
+      .map { PopupHistoryRow(archiveItem: $0) }
   }
 
   @MainActor

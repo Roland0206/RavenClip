@@ -94,6 +94,7 @@ class FloatingPanel<Content: View>: NSPanel, NSWindowDelegate {
   }
 
   func open(height: CGFloat, at popupPosition: PopupPosition = Defaults[.popupPosition]) {
+    let clipboardGeneration = Clipboard.shared.preparePopupRefresh()
     shouldResizeWithoutAnimation = true
     level = popupWindowLevel(for: Defaults[.popupDisplayMode])
 
@@ -114,6 +115,9 @@ class FloatingPanel<Content: View>: NSPanel, NSWindowDelegate {
         self.statusBarButton?.isHighlighted = true
       }
     }
+
+    guard let clipboardGeneration else { return }
+    DispatchQueue.main.async { Clipboard.shared.refreshAfterPopupOpen(changeCount: clipboardGeneration) }
   }
 
   private func dialogSize(height: CGFloat) -> NSSize {

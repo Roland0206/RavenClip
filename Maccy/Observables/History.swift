@@ -21,6 +21,7 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
   static let shared = History()
   static let recentPagePrefetchDistance = 10
   private static let archiveSessionLogLimit = 256
+  private static let fastSearchResultLimit = 24
 
   let logger = Logger(label: "org.p0deje.Maccy")
 
@@ -44,8 +45,8 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
       let query = searchQuery
       guard query != oldValue else { return }
 
-      searchTask?.cancel()
-      searchTask = nil
+      cancelPendingSearches()
+      displayedSearchQuery = nil
 
       if query.isEmpty {
         throttler.cancel()
@@ -56,17 +57,21 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
         updateUnpinnedShortcuts()
         finishSearch(query: query)
       } else {
-        setSearchStatus(.searching)
-        throttler.throttle { [weak self] in
-          self?.startSearch(query: query)
-        }
+        scheduleSearch(query: query)
       }
     }
   }
   var searchStatus: SearchStatus = .idle
+  var isAwaitingSearchResults: Bool {
+    searchStatus == .searching && displayedSearchQuery != searchQuery
+  }
+  private(set) var textCacheUsage: ArchiveTextCacheUsage?
+
+  @ObservationIgnored
+  weak var searchNavigator: NavigationManager?
 
   var pressedShortcutItem: HistoryItemDecorator? {
-    guard let event = NSApp.currentEvent else {
+    guard !isAwaitingSearchResults, let event = NSApp.currentEvent else {
       return nil
     }
 
@@ -105,6 +110,18 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
 
   @ObservationIgnored
   private var searchTask: Task<Void, Never>?
+
+  @ObservationIgnored
+  private var fastSearchTask: Task<Void, Never>?
+
+  @ObservationIgnored
+  private var textCacheWarmTask: Task<Void, Never>?
+
+  @ObservationIgnored
+  private var displayedSearchQuery: String?
+
+  @ObservationIgnored
+  private var fastSearchRows: [PopupHistoryRow] = []
 
   @ObservationIgnored
   private var searchStatusResetTask: Task<Void, Never>?
@@ -148,12 +165,27 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
       },
       Task { [weak self] in
         for await _ in Defaults.updates(.showSpecialSymbols, initial: false) { await self?.updateTitlesForSpecialSymbols() }
+      },
+      Task { @MainActor [weak self] in
+        for await _ in Defaults.updates(
+          [.archiveTextCacheMode, .archiveTextCacheCount, .archiveTextCacheAgeValue, .archiveTextCacheAgeUnit],
+          initial: false
+        ) {
+          self?.reloadTextCachePreferences()
+        }
+      },
+      Task { [weak self] in
+        for await _ in Defaults.updates(.searchMode, initial: false) { self?.restartActiveSearch() }
       }
     ]
   }
 
   deinit {
     preferenceObservers.forEach { $0.cancel() }
+    textCacheWarmTask?.cancel()
+    fastSearchTask?.cancel()
+    searchTask?.cancel()
+    searchStatusResetTask?.cancel()
   }
 
   @MainActor
@@ -170,6 +202,8 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
     }
 
     updateShortcuts()
+    refreshTextCache()
+    restartActiveSearch()
     // Ensure that panel size is proper *after* loading all items.
     Task {
       AppState.shared.popup.needsResize = true
@@ -401,6 +435,8 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
         updateUnpinnedShortcuts()
         AppState.shared.popup.needsResize = true
       }
+      refreshTextCache(after: .milliseconds(200))
+      restartActiveSearch()
       return decorator
     } catch {
       logger.error("Failed to write archive history item: \(error.localizedDescription)")
@@ -471,6 +507,8 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
 
       try? popupHistoryStore.deleteUnpinned()
     }
+    refreshTextCache()
+    restartActiveSearch()
 
     Clipboard.shared.clear()
     AppState.shared.popup.close()
@@ -494,6 +532,8 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
 
       try? popupHistoryStore.deleteAll()
     }
+    refreshTextCache()
+    restartActiveSearch()
 
     Clipboard.shared.clear()
     AppState.shared.popup.close()
@@ -527,6 +567,8 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
     }
 
     updateUnpinnedShortcuts()
+    refreshTextCache()
+    restartActiveSearch()
     Task {
       AppState.shared.popup.needsResize = true
     }
@@ -639,8 +681,8 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
       cachedPopupRowIDs.insert(item.id)
     }
     all = sorter.sort(all)
-
     items = all
+    refreshTextCache()
 
     searchQuery = ""
     updateUnpinnedShortcuts()
@@ -684,10 +726,79 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
     return true
   }
 
-  private func startSearch(query: String) {
-    searchTask = Task { [self] in
-      await runSearch(query: query)
+  private func cancelPendingSearches() {
+    searchTask?.cancel()
+    searchTask = nil
+    fastSearchTask?.cancel()
+    fastSearchTask = nil
+    fastSearchRows = []
+  }
+
+  private func restartActiveSearch() {
+    guard !searchQuery.isEmpty else { return }
+    cancelPendingSearches()
+    scheduleSearch(query: searchQuery)
+  }
+
+  private func scheduleSearch(query: String) {
+    setSearchStatus(.searching)
+    let mode = archiveSearchMode
+    if mode == .exact || mode == .fuzzy {
+      fastSearchTask = Task { @MainActor [weak self] in
+        await self?.runFastSearch(query: query, prefix: mode == .fuzzy)
+      }
     }
+    throttler.throttle { [weak self] in
+      self?.searchTask = Task { @MainActor [weak self] in
+        await self?.runSearch(query: query)
+      }
+    }
+  }
+
+  @MainActor
+  private func runFastSearch(query: String, prefix: Bool) async {
+    guard !Task.isCancelled, searchQuery == query,
+          let store = popupHistoryStore as? any ArchiveSearchHistoryStore else { return }
+    do {
+      let rows = try await store.cachedTextSearch(
+        query: query, scope: .current, limit: min(Self.fastSearchResultLimit, Defaults[.popupRecentPageSize]), prefix: prefix
+      )
+      guard !Task.isCancelled, searchQuery == query, !rows.isEmpty else { return }
+      fastSearchRows = rows
+      showArchiveSearchRows(rows, query: query)
+    } catch is CancellationError {
+      return
+    } catch {
+      logger.debug("Fast search unavailable: \(error.localizedDescription)")
+    }
+  }
+
+  @MainActor
+  func refreshTextCache(after delay: Duration = .zero) {
+    guard let archive = activeArchiveStore else { return }
+    textCacheWarmTask?.cancel()
+    let scope = ArchiveTextCacheScope.current
+    textCacheWarmTask = Task { @MainActor [weak self] in
+      do {
+        if delay > .zero { try await Task.sleep(for: delay) }
+        let usage = try await archive.warmTextSearchCache(scope: scope)
+        guard !Task.isCancelled, scope == .current else { return }
+        self?.textCacheUsage = usage
+      } catch is CancellationError {
+        return
+      } catch {
+        guard !Task.isCancelled else { return }
+        self?.textCacheUsage = nil
+        self?.logger.debug("Could not prepare search cache: \(error.localizedDescription)")
+      }
+    }
+  }
+
+  @MainActor
+  private func reloadTextCachePreferences() {
+    textCacheUsage = nil
+    refreshTextCache()
+    restartActiveSearch()
   }
 
   @MainActor
@@ -710,19 +821,54 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
       ))
       guard !Task.isCancelled, searchQuery == query else { return }
 
-      let decorators = decoratePopupRows(page.rows)
-      decorators.forEach { $0.highlight(query, []) }
-      guard !Task.isCancelled, searchQuery == query else { return }
-      items = decorators
-      updateUnpinnedShortcuts()
-      finishSearch(query: query)
+      fastSearchTask?.cancel()
+      let rows = Self.mergeSearchRows(fast: fastSearchRows, archive: page.rows, limit: Defaults[.popupRecentPageSize])
+      fastSearchRows = []
+      showArchiveSearchRows(rows, query: query)
+      setSearchStatus(.succeeded)
     } catch is CancellationError {
       return
     } catch {
       guard !Task.isCancelled, searchQuery == query else { return }
+      fastSearchTask?.cancel()
+      if displayedSearchQuery != query { showArchiveSearchRows([], query: query) }
+      fastSearchRows = []
       setSearchStatus(.failed)
       logger.error("Failed to search archive history: \(error.localizedDescription)")
     }
+  }
+
+  static func mergeSearchRows(fast: [PopupHistoryRow], archive: [PopupHistoryRow], limit: Int) -> [PopupHistoryRow] {
+    // Prefer the archive's more recent metadata when an ID appears in both passes.
+    let authoritative = Dictionary(archive.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    var seen = Set<String>()
+    let ordered = fast.map { authoritative[$0.id] ?? $0 } + archive
+    var rows: [PopupHistoryRow] = []
+    for row in ordered {
+      guard rows.count < limit else { break }
+      if seen.insert(row.id).inserted { rows.append(row) }
+    }
+    return rows
+  }
+
+  @MainActor
+  private func showArchiveSearchRows(_ rows: [PopupHistoryRow], query: String) {
+    let shouldKeepSelection = displayedSearchQuery == query
+    let existing = shouldKeepSelection ? Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) }) : [:]
+    items = rows.compactMap { row in
+      if let previous = existing[row.id], popupRow(for: previous) == row { return previous }
+      let item = try? makePopupDecorator(for: row)
+      item?.highlight(query, [])
+      return item
+    }
+    displayedSearchQuery = query
+    updateShortcuts()
+    if shouldKeepSelection {
+      searchNavigator?.reconcileSearchSelection()
+    } else {
+      searchNavigator?.highlightFirst()
+    }
+    AppState.shared.popup.needsResize = true
   }
 
   private var archiveSearchMode: ArchiveSearchMode {
@@ -756,9 +902,9 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
 
     setSearchStatus(query.isEmpty ? .idle : .succeeded)
     if query.isEmpty {
-      AppState.shared.navigator.select(item: unpinnedItems.first)
+      searchNavigator?.select(item: unpinnedItems.first)
     } else {
-      AppState.shared.navigator.highlightFirst()
+      searchNavigator?.highlightFirst()
     }
 
     AppState.shared.popup.needsResize = true

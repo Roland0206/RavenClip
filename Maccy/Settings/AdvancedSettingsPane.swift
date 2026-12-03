@@ -9,9 +9,13 @@ struct AdvancedSettingsPane: View {
 
   var body: some View {
     VStack(alignment: .leading) {
+      Text("Capture and automation")
+        .font(.headline)
+        .accessibilityAddTraits(.isHeader)
       Defaults.Toggle(key: .ignoreEvents) {
         Text("TurnOff", tableName: "AdvancedSettings")
       }
+      .settingHelp(Text("TurnOff", tableName: "AdvancedSettings"), Text("Pause saving new copies. Existing history stays available."))
       Text("TurnOffDescription", tableName: "AdvancedSettings")
         .fixedSize(horizontal: false, vertical: true)
         .maccySettingsMutedText()
@@ -35,25 +39,45 @@ struct AdvancedSettingsPane: View {
 
       Divider()
 
+      Text("Clipboard cleanup")
+        .font(.headline)
+        .accessibilityAddTraits(.isHeader)
       Defaults.Toggle(key: .clearOnQuit) {
         Text("ClearHistoryOnQuit", tableName: "AdvancedSettings")
-      }.help(Text("ClearHistoryOnQuitTooltip", tableName: "AdvancedSettings"))
+      }
+      .settingHelp(
+        Text("ClearHistoryOnQuit", tableName: "AdvancedSettings"),
+        Text("ClearHistoryOnQuitTooltip", tableName: "AdvancedSettings")
+      )
 
       Defaults.Toggle(key: .clearSystemClipboard) {
         Text("ClearSystemClipboard", tableName: "AdvancedSettings")
-      }.help(Text("ClearSystemClipboardTooltip", tableName: "AdvancedSettings"))
+      }
+      .settingHelp(
+        Text("ClearSystemClipboard", tableName: "AdvancedSettings"),
+        Text("ClearSystemClipboardTooltip", tableName: "AdvancedSettings")
+      )
 
       Divider()
 
       Text("ImportExport", tableName: "AdvancedSettings")
         .font(.headline)
-      HStack {
+        .accessibilityAddTraits(.isHeader)
+      VStack(alignment: .leading) {
         Button(action: importOldMaccyHistory) {
           Text("ImportOldMaccyHistory", tableName: "AdvancedSettings")
         }
+        .settingHelp(
+          Text("ImportOldMaccyHistory", tableName: "AdvancedSettings"),
+          Text("Choose an old Maccy Storage.sqlite file to import its history into the archive.")
+        )
         Button(action: exportPortableArchive) {
           Text("ExportPortableArchive", tableName: "AdvancedSettings")
         }
+        .settingHelp(
+          Text("ExportPortableArchive", tableName: "AdvancedSettings"),
+          Text("Save a portable copy of the archive and its payload files. The exported package can contain private clipboard history.")
+        )
       }
       Text("ImportExportDescription", tableName: "AdvancedSettings")
         .fixedSize(horizontal: false, vertical: true)
@@ -69,6 +93,7 @@ struct AdvancedSettingsPane: View {
     .frame(minWidth: 350, maxWidth: 450)
     .padding()
     .maccySettingsSectionBackground(inset: 8)
+    .maccySettingsViewport(width: 482)
     .maccySettingsStyle()
   }
 

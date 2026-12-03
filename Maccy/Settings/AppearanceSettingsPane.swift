@@ -62,9 +62,11 @@ struct AppearanceSettingsPane: View {
 
   var body: some View {
     Settings.Container(contentWidth: 650) {
+      settingsGroupHeading("Theme and color")
       themeSection
       appearanceModeSection
 
+      settingsGroupHeading("Window layout")
       Settings.Section(label: { Text("DisplayMode", tableName: "AppearanceSettings") }) {
         Picker("", selection: $popupDisplayMode) {
           ForEach(PopupDisplayMode.allCases) { mode in
@@ -73,7 +75,7 @@ struct AppearanceSettingsPane: View {
         }
         .labelsHidden()
         .frame(width: 141, alignment: .leading)
-        .help(Text("DisplayModeTooltip", tableName: "AppearanceSettings"))
+        .appearanceHelp("DisplayMode")
       }
 
       Settings.Section(label: { Text("SidebarPosition", tableName: "AppearanceSettings") }) {
@@ -84,8 +86,8 @@ struct AppearanceSettingsPane: View {
         }
         .labelsHidden()
         .frame(width: 141, alignment: .leading)
-        .help(Text("SidebarPositionTooltip", tableName: "AppearanceSettings"))
         .disabled(popupDisplayMode != .sidebar)
+        .appearanceHelp("SidebarPosition")
       }
 
       Settings.Section(label: { Text("SidebarSize", tableName: "AppearanceSettings") }) {
@@ -96,8 +98,8 @@ struct AppearanceSettingsPane: View {
         }
         .labelsHidden()
         .frame(width: 141, alignment: .leading)
-        .help(Text("SidebarSizeTooltip", tableName: "AppearanceSettings"))
         .disabled(popupDisplayMode != .sidebar)
+        .appearanceHelp("SidebarSize")
       }
 
       Settings.Section(label: { Text("PopupAt", tableName: "AppearanceSettings") }) {
@@ -113,8 +115,8 @@ struct AppearanceSettingsPane: View {
           }
           .labelsHidden()
           .frame(width: 141, alignment: .leading)
-          .help(Text("PopupAtTooltip", tableName: "AppearanceSettings"))
           .disabled(popupDisplayMode != .dialog)
+          .appearanceHelp("PopupAt")
 
           if popupAt == .lastPosition {
             Button {
@@ -124,13 +126,16 @@ struct AppearanceSettingsPane: View {
                 .imageScale(.large)
             }
             .buttonStyle(.borderless)
-            .help(Text("PopupAtLastLocationReset", tableName: "AppearanceSettings"))
             .disabled(popupDisplayMode != .dialog || windowPosition == _windowPosition.defaultValue)
+            .settingHelp(
+              Text("PopupAtLastLocationReset", tableName: "AppearanceSettings"),
+              Text("Forget the saved popup position so the next opening uses the default location.")
+            )
           }
         }
       }
 
-      Settings.Section(label: { Text("PinTo", tableName: "AppearanceSettings") }) {
+      Settings.Section(bottomDivider: true, label: { Text("PinTo", tableName: "AppearanceSettings") }) {
         Picker("", selection: $pinTo) {
           ForEach(PinsPosition.allCases) { position in
             Text(position.description)
@@ -138,39 +143,37 @@ struct AppearanceSettingsPane: View {
         }
         .labelsHidden()
         .frame(width: 141, alignment: .leading)
-        .help(Text("PinToTooltip", tableName: "AppearanceSettings"))
+        .appearanceHelp("PinTo")
       }
 
+      settingsGroupHeading("Previews and highlights")
       Settings.Section(label: { Text("ImageHeight", tableName: "AppearanceSettings") }) {
         HStack {
           TextField("", value: $imageHeight, formatter: imageHeightFormatter)
             .frame(width: 120)
-            .help(Text("ImageHeightTooltip", tableName: "AppearanceSettings"))
           Stepper("", value: $imageHeight, in: 0...200)
             .labelsHidden()
         }
+        .appearanceHelp("ImageHeight")
       }
 
       Settings.Section(label: { Text("PreviewDelay", tableName: "AppearanceSettings") }) {
         Defaults.Toggle(key: .autoOpenPreview) {
           Text("AutoOpenPreview", tableName: "AppearanceSettings")
         }
-        .help(Text("AutoOpenPreviewTooltip", tableName: "AppearanceSettings"))
+        .appearanceHelp("AutoOpenPreview")
 
         HStack {
           TextField("", value: $previewDelay, formatter: previewDelayFormatter)
             .frame(width: 120)
-            .help(Text("PreviewDelayTooltip", tableName: "AppearanceSettings"))
           Stepper("", value: $previewDelay, in: 200...100_000)
             .labelsHidden()
         }
         .disabled(!autoOpenPreview)
+        .appearanceHelp("PreviewDelay")
       }
 
-      Settings.Section(
-        bottomDivider: true,
-        label: { Text("HighlightMatches", tableName: "AppearanceSettings") }
-      ) {
+      Settings.Section(label: { Text("HighlightMatches", tableName: "AppearanceSettings") }) {
         Picker("", selection: $highlightMatch) {
           ForEach(HighlightMatch.allCases) { match in
             Text(match.description)
@@ -178,43 +181,28 @@ struct AppearanceSettingsPane: View {
         }
         .labelsHidden()
         .frame(width: 141, alignment: .leading)
-        .help(Text("HighlightMatchesTooltip", tableName: "AppearanceSettings"))
+        .appearanceHelp("HighlightMatches")
       }
 
-      Settings.Section(title: "") {
+      Settings.Section(title: "", bottomDivider: true) {
         Defaults.Toggle(key: .showSpecialSymbols) {
           Text("ShowSpecialSymbols", tableName: "AppearanceSettings")
         }
-        .help(Text("ShowSpecialSymbolsTooltip", tableName: "AppearanceSettings"))
+        .appearanceHelp("ShowSpecialSymbols")
 
         Defaults.Toggle(key: .showColorSwatches) {
           Text("ShowColorSwatches", tableName: "AppearanceSettings")
         }
-        .help(Text("ShowColorSwatchesTooltip", tableName: "AppearanceSettings"))
+        .appearanceHelp("ShowColorSwatches")
+      }
 
-        HStack {
-          Defaults.Toggle(key: .showInStatusBar) {
-            Text("ShowMenuIcon", tableName: "AppearanceSettings")
-          }
-
-          Picker("", selection: $menuIcon) {
-            ForEach(MenuIcon.allCases) { icon in
-              Image(nsImage: icon.image)
-            }
-          }
-          .labelsHidden()
-          .scaledToFit()
-          .disabled(!showInStatusBar)
-          .controlSize(.small)
-        }
-
-        Defaults.Toggle(key: .showRecentCopyInMenuBar) {
-          Text("ShowRecentCopyInMenuBar", tableName: "AppearanceSettings")
-        }
+      settingsGroupHeading("Popup controls")
+      Settings.Section(title: "", bottomDivider: true) {
         HStack {
           Defaults.Toggle(key: .showSearch) {
             Text("ShowSearchField", tableName: "AppearanceSettings")
           }
+          .appearanceHelp("ShowSearchField", Text("Show a search field in the history window. Typing can still start a search when the field is hidden."))
 
           Picker("", selection: $searchVisibility) {
             ForEach(SearchVisibility.allCases) { type in
@@ -225,24 +213,59 @@ struct AppearanceSettingsPane: View {
           .scaledToFit()
           .disabled(!showSearch)
           .controlSize(.small)
+          .settingHelp(Text("Search field visibility"), Text("Choose when the search field appears: always, or only when searching."))
         }
         Defaults.Toggle(key: .showTitle) {
           Text("ShowTitleBeforeSearchField", tableName: "AppearanceSettings")
         }
+        .appearanceHelp("ShowTitleBeforeSearchField", Text("Show the Maccy title before the search field."))
         Defaults.Toggle(key: .showApplicationIcons) {
           Text("ShowApplicationIcons", tableName: "AppearanceSettings")
         }
+        .appearanceHelp("ShowApplicationIcons", Text("Show the source app icon next to each history item when known."))
 
         Defaults.Toggle(key: .showFooter) {
           Text("ShowFooter", tableName: "AppearanceSettings")
         }
+        .appearanceHelp("ShowFooter", Text("Show the action buttons at the bottom of the history window, including access to settings."))
         OpenPreferencesWarningView(showFooter: showFooter)
       }
+
+      settingsGroupHeading("Menu bar")
+      menuBarSection
     }
     .maccySettingsSectionBackground(inset: 8)
+    .maccySettingsViewport(width: 710)
     .maccySettingsStyle()
     .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in
       screens = NSScreen.screens
+    }
+  }
+
+  private var menuBarSection: Settings.Section {
+    Settings.Section(title: "") {
+      HStack {
+        Defaults.Toggle(key: .showInStatusBar) {
+          Text("ShowMenuIcon", tableName: "AppearanceSettings")
+        }
+        .appearanceHelp("ShowMenuIcon", Text("Show Maccy in the macOS menu bar. The keyboard shortcut still opens it when the icon is hidden."))
+
+        Picker("", selection: $menuIcon) {
+          ForEach(MenuIcon.allCases) { icon in
+            Image(nsImage: icon.image)
+          }
+        }
+        .labelsHidden()
+        .scaledToFit()
+        .disabled(!showInStatusBar)
+        .controlSize(.small)
+        .settingHelp(Text("Menu icon"), Text("Choose the symbol Maccy displays in the menu bar."))
+      }
+
+      Defaults.Toggle(key: .showRecentCopyInMenuBar) {
+        Text("ShowRecentCopyInMenuBar", tableName: "AppearanceSettings")
+      }
+      .appearanceHelp("ShowRecentCopyInMenuBar", Text("Show text from the latest captured item in the menu bar. Turn this off to keep it out of view."))
     }
   }
 
@@ -258,7 +281,7 @@ struct AppearanceSettingsPane: View {
       }
       .labelsHidden()
       .frame(width: 141, alignment: .leading)
-      .help(appearanceText("ThemeTooltip", "Choose the theme for Maccy’s popup, Clipboard Archive, and settings."))
+      .settingHelp(title, appearanceText("ThemeTooltip", "Choose the theme for Maccy’s popup, Clipboard Archive, and settings."))
     }
   }
 
@@ -275,10 +298,10 @@ struct AppearanceSettingsPane: View {
         }
         .labelsHidden()
         .frame(width: 141, alignment: .leading)
-        .help(appearanceText(
-          "AppearanceModeTooltip", "System follows macOS. Light and Dark override it for Maccy windows."
-        ))
         .disabled(!theme.supportsAppearance)
+        .settingHelp(title, appearanceText(
+          "AppearanceModeTooltip", "System follows macOS. Light and Dark override it for Maccy windows that support them."
+        ))
 
         if !theme.supportsAppearance {
           appearanceText("AppearanceModeFixedDark", "This theme is always dark. Your appearance choice is kept.")
@@ -326,6 +349,15 @@ struct AppearanceSettingsPane: View {
     case _:
       return screens[screenIndex - 1].localizedName
     }
+  }
+}
+
+private extension View {
+  func appearanceHelp(_ key: String, _ detail: Text? = nil) -> some View {
+    settingHelp(
+      Text(LocalizedStringKey(key), tableName: "AppearanceSettings"),
+      detail ?? Text(LocalizedStringKey(key + "Tooltip"), tableName: "AppearanceSettings")
+    )
   }
 }
 

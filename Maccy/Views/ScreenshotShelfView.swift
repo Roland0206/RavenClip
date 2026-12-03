@@ -110,6 +110,10 @@ struct ScreenshotShelfSettingsView: View {
       }
     ))
     .disabled(isChoosing)
+    .settingHelp(
+      Text("Keep screenshots for one minute"),
+      Text("Show new macOS screenshots from the chosen folder for one minute. Files are not deleted or copied automatically.")
+    )
 
     Text("Choose your macOS screenshot save folder. Nothing is copied until you choose Copy.")
       .font(.caption)
@@ -120,6 +124,7 @@ struct ScreenshotShelfSettingsView: View {
       HStack {
         Button("Choose Folder…", action: chooseFolder)
           .disabled(isChoosing)
+          .settingHelp(Text("Screenshot folder"), Text("Choose the folder where macOS already saves screenshots. This does not change the macOS save location."))
         if shelf.needsFolder {
           Text("Folder unavailable. Choose it again.")
             .foregroundStyle(.secondary)

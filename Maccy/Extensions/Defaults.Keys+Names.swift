@@ -24,6 +24,44 @@ struct StorageType {
   var types: [NSPasteboard.PasteboardType]
 }
 
+enum ArchiveTextCacheMode: String, Defaults.Serializable {
+  case recentCount
+  case recentAge
+  case all
+}
+
+enum ArchiveTextCacheAgeUnit: String, Defaults.Serializable {
+  case hours
+  case days
+
+  var seconds: TimeInterval {
+    switch self {
+    case .hours: return 3_600
+    case .days: return 86_400
+    }
+  }
+}
+
+extension ArchiveTextCacheScope {
+  static let recentCountRange = 1...100_000
+  static let recentAgeValueRange = 1...365
+
+  static var current: Self {
+    switch Defaults[.archiveTextCacheMode] {
+    case .recentCount:
+      let range = recentCountRange
+      let count = min(max(Defaults[.archiveTextCacheCount], range.lowerBound), range.upperBound)
+      return .recentCount(count)
+    case .recentAge:
+      let range = recentAgeValueRange
+      let value = min(max(Defaults[.archiveTextCacheAgeValue], range.lowerBound), range.upperBound)
+      return .recentAge(TimeInterval(value) * Defaults[.archiveTextCacheAgeUnit].seconds)
+    case .all:
+      return .all
+    }
+  }
+}
+
 extension Defaults.Keys {
   #if DEBUG
   static let testingSuiteName = "\(Bundle.main.bundleIdentifier ?? "org.p0deje.Maccy").uitests"
@@ -97,6 +135,14 @@ extension Defaults.Keys {
     default: .thirtyDays, suite: preferencesSuite
   )
   static let archiveMaximumItemCount = Key<Int>("archiveMaximumItemCount", default: 0, suite: preferencesSuite)
+  static let archiveTextCacheMode = Key<ArchiveTextCacheMode>(
+    "archiveTextCacheMode", default: .recentCount, suite: preferencesSuite
+  )
+  static let archiveTextCacheCount = Key<Int>("archiveTextCacheCount", default: 200, suite: preferencesSuite)
+  static let archiveTextCacheAgeValue = Key<Int>("archiveTextCacheAgeValue", default: 7, suite: preferencesSuite)
+  static let archiveTextCacheAgeUnit = Key<ArchiveTextCacheAgeUnit>(
+    "archiveTextCacheAgeUnit", default: .days, suite: preferencesSuite
+  )
   static let archiveMaintenanceBatchLimit = Key<Int>(
     "archiveMaintenanceBatchLimit", default: 200, suite: preferencesSuite
   )

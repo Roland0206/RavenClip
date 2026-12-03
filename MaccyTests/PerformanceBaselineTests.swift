@@ -120,6 +120,7 @@ final class PerformanceBaselineTests: XCTestCase { // swiftlint:disable:this typ
       let archiveDatabaseURL = temporaryArchiveDatabaseURL()
       defer { removeArchiveDatabaseFiles(at: archiveDatabaseURL) }
       let archiveDatabase = try makeArchiveDatabase(items: seededItems, databaseURL: archiveDatabaseURL)
+      measurements += try await measureTextCache(database: archiveDatabase, config: config)
       let archiveHistory = makeArchivePopupHistory(database: archiveDatabase)
       measurements.append(try await measure(config: config, operation: "History.load.archivePopup") {
         try await archiveHistory.load()
@@ -165,6 +166,22 @@ final class PerformanceBaselineTests: XCTestCase { // swiftlint:disable:this typ
       })
     }
 
+    return measurements
+  }
+
+  private func measureTextCache(database: ArchiveDatabase, config: SyntheticHistoryConfig) async throws -> [BaselineMeasurement] {
+    var measurements: [BaselineMeasurement] = []
+    let modes: [(String, ArchiveTextCacheScope)] = [("Latest200", .recentCount(200)), ("All", .all)]
+    for (name, scope) in modes {
+      measurements.append(try await measure(config: config, operation: "SearchCache.build.\(name)") {
+        try await database.warmTextSearchCache(scope: scope).itemCount
+      })
+      for _ in 1...8 {
+        measurements.append(try await measure(config: config, operation: "SearchCache.prefix.\(name)") {
+          try await database.cachedTextSearch(query: "need", scope: scope, limit: 24).count
+        })
+      }
+    }
     return measurements
   }
 

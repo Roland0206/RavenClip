@@ -132,33 +132,53 @@ final class ThemeWindowTests: XCTestCase {
       for (label, window, _) in screens {
         let view = try XCTUnwrap(window.contentView)
         var matched = false
+        var lastBitmap: NSBitmapImageRep?
         for _ in 0..<12 {
           try await Task.sleep(for: .milliseconds(30))
           view.layoutSubtreeIfNeeded()
           view.displayIfNeeded()
           let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
           view.cacheDisplay(in: view.bounds, to: bitmap)
-          // Sample across the whole view, not one layout-dependent coordinate.
-          var samples = 0, hits = 0
-          for x in stride(from: 4, to: bitmap.pixelsWide, by: 24) {
-            for y in stride(from: 4, to: bitmap.pixelsHigh, by: 24) {
-              samples += 1
-              guard let pixel = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB), pixel.alphaComponent > 0.9 else { continue }
-              if surfaces.contains(where: { max(abs(pixel.redComponent - $0.redComponent), abs(pixel.greenComponent - $0.greenComponent),
-                                                abs(pixel.blueComponent - $0.blueComponent)) < 0.012 }) { hits += 1 }
-            }
-          }
-          guard hits > samples / 12 else { continue }
+          lastBitmap = bitmap
+          guard try drawsSurface(in: bitmap, colors: surfaces) else { continue }
           matched = true
-          let attachment = XCTAttachment(data: try XCTUnwrap(bitmap.representation(using: .png, properties: [:])), uniformTypeIdentifier: "public.png")
+          break
+        }
+        if let png = lastBitmap?.representation(using: .png, properties: [:]) {
+          let attachment = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
           attachment.name = "\(label)-\(theme.rawValue)-\(mode.rawValue)"
           attachment.lifetime = .keepAlways
           add(attachment)
-          break
         }
         XCTAssertTrue(matched, "\(label) did not draw \(theme.rawValue) \(mode.rawValue) surfaces")
       }
     }
+  }
+
+  private func drawsSurface(in bitmap: NSBitmapImageRep, colors: [NSColor]) throws -> Bool {
+    // colorAt returns calibrated RGB even for ICC-tagged sRGB captures. Convert the image, not those tagged pixels.
+    let image = try XCTUnwrap(bitmap.cgImage)
+    let colorSpace = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+    let context = try XCTUnwrap(CGContext(
+      data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
+      space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+    ))
+    context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+    let pixels = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+    var samples = 0, hits = 0
+    for y in stride(from: 4, to: image.height, by: 24) {
+      for x in stride(from: 4, to: image.width, by: 24) {
+        samples += 1
+        let offset = y * context.bytesPerRow + x * 4
+        guard pixels[offset + 3] == 255 else { continue }
+        if colors.contains(where: { color in
+          max(abs(Double(pixels[offset]) - color.redComponent * 255),
+              abs(Double(pixels[offset + 1]) - color.greenComponent * 255),
+              abs(Double(pixels[offset + 2]) - color.blueComponent * 255)) <= 3
+        }) { hits += 1 }
+      }
+    }
+    return hits > samples / 12
   }
   #endif
 

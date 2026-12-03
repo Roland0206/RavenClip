@@ -39,10 +39,12 @@ struct IgnoreApplicationsSettingsView: View {
           Button("", systemImage: "plus") {
             isAdding = true
           }
+          .accessibilityLabel(Text("Add application"))
 
           Button("", systemImage: "minus") {
             remove(selection)
           }
+          .accessibilityLabel(Text("Remove application"))
         }
         .frame(width: 50)
         .fileDialogDefaultDirectory(URL(string: "/Applications"))
@@ -70,9 +72,18 @@ struct IgnoreApplicationsSettingsView: View {
           }
         }
 
+        SettingInfoButton(
+          title: Text("ApplicationsTab", tableName: "IgnoreSettings"),
+          explanation: Text("Use + to add an application and − to remove the selected one. Normally listed apps are ignored. In allowlist mode only listed apps can be saved.")
+        )
+
         Defaults.Toggle(key: .ignoreAllAppsExceptListed) {
           Text("IgnoredAllAppsExceptListed", tableName: "IgnoreSettings")
         }
+        .settingHelp(
+          Text("IgnoredAllAppsExceptListed", tableName: "IgnoreSettings"),
+          Text("Switch this list from a blocklist to an allowlist. Copies from unknown or unlisted apps are ignored.")
+        )
       }
 
       Text("IgnoredAppsDescription", tableName: "IgnoreSettings")
