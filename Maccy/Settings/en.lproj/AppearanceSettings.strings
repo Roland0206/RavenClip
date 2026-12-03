@@ -1,13 +1,13 @@
 "Title" = "Appearance";
 "Theme" = "Theme:";
-"ThemeTooltip" = "Choose the theme for Maccy’s popup, Clipboard Archive, and settings.";
+"ThemeTooltip" = "Choose the theme for RavenClip’s popup, Clipboard Archive, and settings.";
 "AppearanceMode" = "Appearance mode:";
-"AppearanceModeTooltip" = "System follows macOS. Light and Dark override it for Maccy windows.";
+"AppearanceModeTooltip" = "System follows macOS. Light and Dark override it for RavenClip windows.";
 "AppearanceModeFixedDark" = "This theme is always dark. Your appearance choice is kept.";
 "DisplayMode" = "Display mode:";
 "DisplayModeDialog" = "Dialog";
 "DisplayModeSidebar" = "Sidebar";
-"DisplayModeTooltip" = "Choose whether Maccy opens as a floating dialog or docked sidebar.\nDefault: Dialog.";
+"DisplayModeTooltip" = "Choose whether RavenClip opens as a floating dialog or docked sidebar.\nDefault: Dialog.";
 "SidebarPosition" = "Sidebar position:";
 "SidebarPositionLeft" = "Left";
 "SidebarPositionRight" = "Right";

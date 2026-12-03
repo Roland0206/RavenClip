@@ -218,7 +218,7 @@ struct AppearanceSettingsPane: View {
         Defaults.Toggle(key: .showTitle) {
           Text("ShowTitleBeforeSearchField", tableName: "AppearanceSettings")
         }
-        .appearanceHelp("ShowTitleBeforeSearchField", Text("Show the Maccy title before the search field."))
+        .appearanceHelp("ShowTitleBeforeSearchField", Text("Show the RavenClip title before the search field."))
         Defaults.Toggle(key: .showApplicationIcons) {
           Text("ShowApplicationIcons", tableName: "AppearanceSettings")
         }
@@ -248,7 +248,7 @@ struct AppearanceSettingsPane: View {
         Defaults.Toggle(key: .showInStatusBar) {
           Text("ShowMenuIcon", tableName: "AppearanceSettings")
         }
-        .appearanceHelp("ShowMenuIcon", Text("Show Maccy in the macOS menu bar. The keyboard shortcut still opens it when the icon is hidden."))
+        .appearanceHelp("ShowMenuIcon", Text("Show RavenClip in the macOS menu bar. The keyboard shortcut still opens it when the icon is hidden."))
 
         Picker("", selection: $menuIcon) {
           ForEach(MenuIcon.allCases) { icon in
@@ -259,7 +259,7 @@ struct AppearanceSettingsPane: View {
         .scaledToFit()
         .disabled(!showInStatusBar)
         .controlSize(.small)
-        .settingHelp(Text("Menu icon"), Text("Choose the symbol Maccy displays in the menu bar."))
+        .settingHelp(Text("Menu icon"), Text("Choose the symbol RavenClip displays in the menu bar."))
       }
 
       Defaults.Toggle(key: .showRecentCopyInMenuBar) {
@@ -281,7 +281,7 @@ struct AppearanceSettingsPane: View {
       }
       .labelsHidden()
       .frame(width: 141, alignment: .leading)
-      .settingHelp(title, appearanceText("ThemeTooltip", "Choose the theme for Maccy’s popup, Clipboard Archive, and settings."))
+      .settingHelp(title, appearanceText("ThemeTooltip", "Choose the theme for RavenClip’s popup, Clipboard Archive, and settings."))
     }
   }
 
@@ -300,7 +300,7 @@ struct AppearanceSettingsPane: View {
         .frame(width: 141, alignment: .leading)
         .disabled(!theme.supportsAppearance)
         .settingHelp(title, appearanceText(
-          "AppearanceModeTooltip", "System follows macOS. Light and Dark override it for Maccy windows that support them."
+          "AppearanceModeTooltip", "System follows macOS. Light and Dark override it for RavenClip windows that support them."
         ))
 
         if !theme.supportsAppearance {

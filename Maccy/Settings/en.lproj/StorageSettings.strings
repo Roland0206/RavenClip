@@ -5,7 +5,7 @@
 "Text" = "Text";
 "SaveDescription" = "Change what types of copied content should be stored.";
 "RecognizeTextInImages" = "Recognize text in images";
-"RecognizeTextInImagesTooltip" = "Off by default for privacy. When enabled, Maccy uses on-device OCR to make saved images searchable.";
+"RecognizeTextInImagesTooltip" = "Off by default for privacy. When enabled, RavenClip uses on-device OCR to make saved images searchable.";
 "Size" = "Size:";
 "Archive" = "Archive:";
 "Items: %ld · %@ on disk" = "Items: %ld · %@ on disk";

@@ -1,25 +1,10 @@
-> [!WARNING]
-> **Beware of fake websites impersonating Maccy.** Malicious sites such as `maccyapp.net` and
-> `maccyapp.com` distribute malware disguised as Maccy. [**maccy.app**](https://maccy.app) is the
-> **only official upstream website**.
->
-> This repository, `Roland0206/Maccy`, is an **independent fork**.
-> It is **not an official upstream distribution**. Download official upstream builds only from
-> [upstream GitHub Releases](https://github.com/p0deje/Maccy/releases/latest),
-> or fork builds only from [this fork's GitHub Releases](https://github.com/Roland0206/Maccy/releases).
-> Do not download Maccy from the malicious domains named above.
+<img width="128" src="docs/appearance/ravenclip-icon.svg" alt="RavenClip icon" />
 
-<img width="128px" src="https://maccy.app/img/maccy/Logo.png" alt="Logo" />
+# RavenClip
 
-# Maccy (independent fork)
+Keyboard-first clipboard history for macOS 14 and later. Search your local archive, pin frequently used items, and keep recent screenshots handy without adding them to permanent history.
 
-[![Upstream Downloads](https://img.shields.io/github/downloads/p0deje/Maccy/total.svg)](https://github.com/p0deje/Maccy/releases/latest)
-[![Upstream Build Status](https://img.shields.io/bitrise/716921b669780314/master?token=3pMiCb5dpFzlO-7jTYtO3Q)](https://app.bitrise.io/app/716921b669780314)
-
-This fork tracks Maccy, a lightweight clipboard manager for macOS. It keeps the history of what you copy
-and lets you quickly navigate, search, and use previous clipboard contents.
-
-Maccy works on macOS Sonoma 14 or higher.
+Based on [Maccy](https://maccy.app) by Alex Rodionov, under the [MIT License](LICENSE). RavenClip is an independent fork, not an official Maccy release.
 
 <!-- vim-markdown-toc GFM -->
 
@@ -32,7 +17,7 @@ Maccy works on macOS Sonoma 14 or higher.
   * [Speed up Clipboard Check Interval](#speed-up-clipboard-check-interval)
 * [FAQ](#faq)
   * [Why doesn't it paste when I select an item in history?](#why-doesnt-it-paste-when-i-select-an-item-in-history)
-  * [When assigning a hotkey to open Maccy, it says that this hotkey is already used in some system setting.](#when-assigning-a-hotkey-to-open-maccy-it-says-that-this-hotkey-is-already-used-in-some-system-setting)
+  * [The RavenClip hotkey is already used by macOS](#the-ravenclip-hotkey-is-already-used-by-macos)
   * [How to restore hidden footer?](#how-to-restore-hidden-footer)
   * [How to ignore copies from Universal Clipboard?](#how-to-ignore-copies-from-universal-clipboard)
   * [What are archive privacy defaults?](#what-are-archive-privacy-defaults)
@@ -53,22 +38,13 @@ Maccy works on macOS Sonoma 14 or higher.
 
 ## Install
 
-For the official upstream app, download from [maccy.app](https://maccy.app), use the
-[upstream GitHub Releases](https://github.com/p0deje/Maccy/releases/latest), or install the
-upstream Homebrew package:
+Install and upgrade manually using [RavenClip GitHub Releases](https://github.com/Roland0206/RavenClip/releases), when available. See [installation and upgrade instructions](docs/fork-installation.md) for checksum verification and the rename from `Maccy.app`.
 
-```sh
-brew install maccy
-```
-
-For builds from this independent fork, use only
-[`Roland0206/Maccy` GitHub Releases](https://github.com/Roland0206/Maccy/releases).
-That page may be empty when this fork has no published binary release. Do not treat downloads from
-other websites as fork releases.
+RavenClip retains the existing bundle identifier `org.p0deje.Maccy` and data paths. Do not run it alongside upstream Maccy: they share app identity. There is no automatic updater. For official Maccy downloads, use [maccy.app](https://maccy.app); Homebrew’s `maccy` cask installs upstream Maccy, not RavenClip.
 
 ## Usage
 
-1. <kbd>SHIFT (⇧)</kbd> + <kbd>COMMAND (⌘)</kbd> + <kbd>C</kbd> to popup Maccy or click on its icon in the menu bar.
+1. <kbd>SHIFT (⇧)</kbd> + <kbd>COMMAND (⌘)</kbd> + <kbd>C</kbd> to popup RavenClip or click on its icon in the menu bar.
 2. Type what you want to find.
 3. To select the history item you wish to copy, press <kbd>ENTER</kbd>, or click the item, or use <kbd>COMMAND (⌘)</kbd> + `n` shortcut.
 4. To choose the history item and paste, press <kbd>OPTION (⌥)</kbd> + <kbd>ENTER</kbd>, or <kbd>OPTION (⌥)</kbd> + <kbd>CLICK</kbd> the item, or use <kbd>OPTION (⌥)</kbd> + `n` shortcut.
@@ -77,7 +53,7 @@ other websites as fork releases.
 7. To see the full text of the history item, wait a couple of seconds for tooltip.
 8. To pin the history item so that it remains on top of the list, press <kbd>OPTION (⌥)</kbd> + <kbd>P</kbd>. The item will be moved to the top with a random but permanent keyboard shortcut. To unpin it, press <kbd>OPTION (⌥)</kbd> + <kbd>P</kbd> again.
 9. To clear all unpinned items, select _Clear_ in the menu, or press <kbd>OPTION (⌥)</kbd> + <kbd>COMMAND (⌘)</kbd> + <kbd>DELETE (⌫)</kbd>. To clear all items including pinned, select _Clear_ in the menu with  <kbd>OPTION (⌥)</kbd> pressed, or press <kbd>SHIFT (⇧)</kbd> + <kbd>OPTION (⌥)</kbd> + <kbd>COMMAND (⌘)</kbd> + <kbd>DELETE (⌫)</kbd>.
-10. To disable Maccy and ignore new copies, click on the menu icon with <kbd>OPTION (⌥)</kbd> pressed.
+10. To disable RavenClip and ignore new copies, click on the menu icon with <kbd>OPTION (⌥)</kbd> pressed.
 11. To ignore only the next copy, click on the menu icon with <kbd>OPTION (⌥)</kbd> + <kbd>SHIFT (⇧)</kbd> pressed.
 12. To customize the behavior, check "Preferences…" window, or press <kbd>COMMAND (⌘)</kbd> + <kbd>,</kbd>.
 
@@ -85,13 +61,13 @@ other websites as fork releases.
 
 In **Settings → General → Screenshots**, turn on **Keep screenshots for one minute** and choose the folder where macOS saves screenshots. New file-saving screenshots (such as <kbd>⇧⌘4</kbd>) appear in **Temporary Screenshots** above history. Click **Copy**, or press <kbd>⌥⌘S</kbd> in the popup to copy the newest one. The shelf is off by default and does not change the clipboard until you copy. Expiry never deletes the screenshot file or adds it to History.
 
-Maccy watches only the chosen folder, not its subfolders. Screenshots must carry macOS screenshot metadata and use a supported, enabled image format. App filters can match the macOS capture agent (`com.apple.screencaptureui`), not the app shown in the screenshot.
+RavenClip watches only the chosen folder, not its subfolders. Screenshots must carry macOS screenshot metadata and use a supported, enabled image format. App filters can match the macOS capture agent (`com.apple.screencaptureui`), not the app shown in the screenshot.
 
 ## Advanced
 
 ### Ignore Copied Items
 
-You can tell Maccy to ignore all copied items:
+You can tell RavenClip to ignore all copied items:
 
 ```sh
 defaults write org.p0deje.Maccy ignoreEvents true # default is false
@@ -103,7 +79,7 @@ You can also click the menu icon with <kbd>OPTION (⌥)</kbd> pressed. To ignore
 
 ### Ignore Custom Copy Types
 
-By default Maccy will ignore certain copy types that are considered to be confidential
+By default RavenClip will ignore certain copy types that are considered to be confidential
 or temporary. The default list always include the following types:
 
 * `org.nspasteboard.TransientType`
@@ -119,7 +95,7 @@ or overwritten:
 * `Pasteboard generator type`
 * `net.antelle.keeweb`
 
-Maccy also ignores copies from common password managers by source app by default. You can review or change this list in Preferences -> Ignore -> Applications.
+RavenClip also ignores copies from common password managers by source app by default. You can review or change this list in Preferences -> Ignore -> Applications.
 
 You can add additional custom types using settings.
 To find what custom types are used by an application, you can use
@@ -130,7 +106,7 @@ of using this approach to ignore Adobe InDesign](https://github.com/p0deje/Maccy
 
 ### Speed up Clipboard Check Interval
 
-By default, Maccy checks clipboard every 500 ms, which should be enough for most users. If you want
+By default, RavenClip checks clipboard every 500 ms, which should be enough for most users. If you want
 to speed it up, you can change it with `defaults`:
 
 ```sh
@@ -142,19 +118,19 @@ defaults write org.p0deje.Maccy clipboardCheckInterval 0.1 # 100 ms
 ### Why doesn't it paste when I select an item in history?
 
 1. Make sure you have "Paste automatically" enabled in Preferences.
-2. Make sure "Maccy" is added to System Settings -> Privacy & Security -> Accessibility.
+2. Make sure RavenClip is enabled in **System Settings → Privacy & Security → Accessibility**. After upgrading, macOS may still show the old Maccy label.
 
-### When assigning a hotkey to open Maccy, it says that this hotkey is already used in some system setting.
+### The RavenClip hotkey is already used by macOS
 
 1. Open System settings -> Keyboard -> Keyboard Shortcuts.
 2. Find where that hotkey is used. For example, "Convert text to simplified Chinese" is under Services -> Text.
 3. Disable that hotkey or remove assigned combination ([screenshot](https://github.com/p0deje/Maccy/assets/576152/446719e6-c3e5-4eb0-95fb-5a811066487f)).
-4. Restart Maccy.
-5. Assign hotkey in Maccy settings.
+4. Restart RavenClip.
+5. Assign hotkey in RavenClip settings.
 
 ### How to restore hidden footer?
 
-1. Open Maccy window.
+1. Open RavenClip window.
 2. Press <kbd>COMMAND (⌘)</kbd> + <kbd>,</kbd> to open preferences.
 3. Enable footer in Appearance section.
 

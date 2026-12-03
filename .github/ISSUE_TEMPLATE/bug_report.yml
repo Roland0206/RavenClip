@@ -14,12 +14,12 @@ body:
       options:
         - label: I have verified that there isn't already an issue reporting the same bug to prevent duplication.
           required: false
-        - label: I have seen the [FAQ](https://github.com/p0deje/Maccy?tab=readme-ov-file#faq).
+        - label: I have seen the [FAQ](https://github.com/Roland0206/RavenClip#faq).
           required: false
   - type: input
     attributes:
-      label: Maccy Version (see 'About' window)
-      placeholder: e.g. 0.29.0
+      label: RavenClip version (see About)
+      placeholder: e.g. 2.7.0-ravenclip.1
     validations:
       required: false
   - type: input
@@ -30,9 +30,8 @@ body:
       required: false
   - type: textarea
     attributes:
-      label: Maccy Settings
-      description: Provide the output from running 'defaults read org.p0deje.Maccy' in Terminal.app.
-      render: Shell
+      label: Relevant RavenClip settings
+      description: List only settings needed to reproduce the issue. Do not share clipboard contents, private paths, or a full preferences dump.
     validations:
       required: false
   - type: textarea

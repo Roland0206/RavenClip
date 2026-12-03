@@ -14,17 +14,27 @@ class About {
   }
 
   private var links: NSMutableAttributedString {
-    let string = NSMutableAttributedString(string: "Website│GitHub│Support",
-                                           attributes: [NSAttributedString.Key.foregroundColor: NSColor.labelColor])
-    string.addAttribute(.link, value: "https://maccy.app", range: NSRange(location: 0, length: 7))
-    string.addAttribute(.link, value: "https://github.com/p0deje/Maccy", range: NSRange(location: 8, length: 6))
-    string.addAttribute(.link, value: "mailto:support@maccy.app", range: NSRange(location: 15, length: 7))
+    let string = NSMutableAttributedString()
+    let links = [
+      ("Source", "https://github.com/Roland0206/RavenClip"),
+      ("Releases", "https://github.com/Roland0206/RavenClip/releases"),
+      ("MIT License", "https://github.com/Roland0206/RavenClip/blob/master/LICENSE")
+    ]
+    for (label, url) in links {
+      if string.length > 0 { string.append(NSAttributedString(string: " · ")) }
+      string.append(NSAttributedString(string: label, attributes: [.link: url]))
+    }
     return string
   }
 
   private var credits: NSMutableAttributedString {
     let credits = NSMutableAttributedString(string: "",
                                             attributes: [NSAttributedString.Key.foregroundColor: NSColor.labelColor])
+    credits.append(NSAttributedString(
+      string: "Based on Maccy by Alex Rodionov",
+      attributes: [.foregroundColor: NSColor.labelColor, .link: "https://maccy.app"]
+    ))
+    credits.append(NSAttributedString(string: "\n\n"))
     credits.append(links)
     credits.append(NSAttributedString(string: "\n\n"))
     credits.append(kossCredits)
@@ -36,7 +46,11 @@ class About {
 
   @objc
   func openAbout(_ sender: NSMenuItem?) {
+    let releaseIdentifier = Bundle.main.object(forInfoDictionaryKey: "MaccyForkReleaseIdentifier") as? String
     NSApp.activate(ignoringOtherApps: true)
-    NSApp.orderFrontStandardAboutPanel(options: [NSApplication.AboutPanelOptionKey.credits: credits])
+    NSApp.orderFrontStandardAboutPanel(options: [
+      NSApplication.AboutPanelOptionKey.credits: credits,
+      NSApplication.AboutPanelOptionKey.version: releaseIdentifier ?? "Development build"
+    ])
   }
 }

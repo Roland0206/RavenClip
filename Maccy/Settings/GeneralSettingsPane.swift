@@ -15,8 +15,6 @@ struct GeneralSettingsPane: View {
   @State private var pasteModifier = HistoryItemAction.paste.modifierFlags.description
   @State private var pasteWithoutFormatting = HistoryItemAction.pasteWithoutFormatting.modifierFlags.description
 
-  @State private var updater = SoftwareUpdater()
-
   var body: some View {
     Settings.Container(contentWidth: 450) {
       settingsGroupHeading("Application")
@@ -24,22 +22,7 @@ struct GeneralSettingsPane: View {
         LaunchAtLogin.Toggle {
           Text("LaunchAtLogin", tableName: "GeneralSettings")
         }
-        .settingHelp(Text("LaunchAtLogin", tableName: "GeneralSettings"), Text("Start Maccy automatically when you sign in to macOS."))
-        Toggle(isOn: $updater.automaticallyChecksForUpdates) {
-          Text("CheckForUpdates", tableName: "GeneralSettings")
-        }
-        .settingHelp(
-          Text("CheckForUpdates", tableName: "GeneralSettings"),
-          Text("Check for new versions automatically.")
-        )
-        Button(
-          action: { updater.checkForUpdates() },
-          label: { Text("CheckNow", tableName: "GeneralSettings") }
-        )
-        .settingHelp(
-          Text("CheckNow", tableName: "GeneralSettings"),
-          Text("Look for an update now without changing the automatic update setting.")
-        )
+        .settingHelp(Text("LaunchAtLogin", tableName: "GeneralSettings"), Text("Start RavenClip automatically when you sign in to macOS."))
       }
 
       settingsGroupHeading("Keyboard shortcuts")
@@ -132,7 +115,7 @@ struct GeneralSettingsPane: View {
           })
           .settingHelp(
             Text("NotificationsAndSounds", tableName: "GeneralSettings"),
-            Text("Open macOS System Settings to manage Maccy’s notifications and sounds.")
+            Text("Open macOS System Settings to manage RavenClip’s notifications and sounds.")
           )
         }
       }
