@@ -168,15 +168,12 @@ func settingsGroupHeading(_ title: LocalizedStringKey) -> Settings.Section {
 }
 
 extension View {
-  func maccySettingsViewport(width: CGFloat) -> some View {
+  func maccySettingsViewport(width: CGFloat, preferredHeight: CGFloat = 680) -> some View {
     let screenHeight = NSScreen.main?.visibleFrame.height ?? 830
-    let maxHeight = min(720, max(280, screenHeight - 110))
-    return ViewThatFits(in: .vertical) {
-      self.fixedSize(horizontal: false, vertical: true)
-      ScrollView { self }
-    }
-    .frame(width: width)
-    .frame(maxHeight: maxHeight)
+    let height = min(preferredHeight, max(280, screenHeight - 110))
+    // Keep one identity and avoid measuring a second tree of AppKit-backed controls.
+    return ScrollView { self.frame(maxWidth: .infinity, alignment: .top) }
+      .frame(width: width, height: height)
   }
 
   func settingHelp(_ title: Text, _ explanation: Text) -> some View {

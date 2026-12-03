@@ -668,6 +668,12 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
     if let row = popupRow(for: item) {
       do {
         try popupHistoryStore.setPin(row, pin: pin)
+        if let archive = activeArchiveStore {
+          refreshArchivePins(try archive.pinnedRows())
+          searchQuery = ""
+          if pin == nil { AppState.shared.navigator.scrollTarget = item.id }
+          return
+        }
       } catch {
         logger.error("Failed to update pin for \(row.id): \(error.localizedDescription)")
         return
@@ -689,6 +695,30 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
     if item.isUnpinned {
       AppState.shared.navigator.scrollTarget = item.id
     }
+  }
+
+  @MainActor
+  func refreshArchivePins(_ rows: [PopupHistoryRow]) {
+    let byID = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
+    let loadedIDs = Set(all.map(\.id))
+    for item in all + items {
+      if let row = byID[item.id] {
+        if item.popupRow != row { item.updatePinMetadata(from: row) }
+      } else if item.isPinned {
+        item.updatePin(nil)
+      }
+    }
+    for row in rows where !loadedIDs.contains(row.id) {
+      if let decoration = items.first(where: { $0.id == row.id }) ?? (try? makePopupDecorator(for: row)) {
+        all.append(decoration)
+        cachedPopupRowIDs.insert(row.id)
+      }
+    }
+    all = sorter.sort(all)
+    if searchQuery.isEmpty { items = all }
+    updateShortcuts()
+    refreshTextCache()
+    restartActiveSearch()
   }
 
   @MainActor

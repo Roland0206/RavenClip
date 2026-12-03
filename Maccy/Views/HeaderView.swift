@@ -34,6 +34,7 @@ struct HeaderView: View {
           tableName: "PreviewItemView",
           replacementKey: "previewKey"
         )
+        .accessibilityLabel(controller.state.isOpen ? "Hide Preview" : "Show Preview")
         .padding(.trailing, Popup.horizontalPadding)
       }
       .opacity(appState.searchVisible ? 1 : 0)
@@ -44,6 +45,7 @@ struct HeaderView: View {
     .animation(.default.speed(3), value: appState.navigator.leadSelection)
     .background(.clear)
     .frame(maxHeight: !appState.searchVisible ? 0 : nil, alignment: .top)
+    .accessibilityHidden(!appState.searchVisible)
     .readHeight(appState, into: \.popup.headerHeight)
   }
 }

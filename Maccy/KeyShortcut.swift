@@ -4,7 +4,7 @@ import Sauce
 
 struct KeyShortcut: Identifiable {
   static func create(character: String) -> [KeyShortcut] {
-    let key = Key(character: character, virtualKeyCode: nil)
+    guard character.count == 1, let key = Key(character: character, virtualKeyCode: nil) else { return [] }
     return [
       KeyShortcut(key: key),
       KeyShortcut(key: key, modifierFlags: [.option]),

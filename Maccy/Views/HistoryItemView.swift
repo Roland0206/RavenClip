@@ -61,7 +61,17 @@ struct HistoryItemView: View {
         tableName: "PreviewItemView",
         replacementKey: "pinKey"
       )
+      .accessibilityLabel(item.isPinned ? "Unpin" : "Pin")
     )
+  }
+
+  private func activate() {
+    if NSEvent.modifierFlags.contains(.command) && appState.multiSelectionEnabled {
+      appState.navigator.addToSelection(item: item)
+    } else {
+      let flags = NSEvent.ModifierFlags.currentModifierFlags
+      Task { appState.history.select(item, flags: flags) }
+    }
   }
 
   private struct ThumbnailRequest: Hashable {
@@ -97,6 +107,9 @@ struct HistoryItemView: View {
       isSelected: item.isSelected,
       selectionIndex: visualIndex,
       selectionAppearance: selectionAppearance,
+      historyAccessibilityTitle: Text(verbatim: item.accessibilityTitle),
+      isPinned: item.isPinned,
+      isImageItem: item.hasImage,
       trailingAction: inlinePinAction
     ) {
       Text(verbatim: item.displayTitle)
@@ -117,14 +130,13 @@ struct HistoryItemView: View {
         await appState.history.loadMoreRecentRowsIfNeeded(after: item)
       }
     }
-    .onTapGesture {
-      if NSEvent.modifierFlags.contains(.command) && appState.multiSelectionEnabled {
-        appState.navigator.addToSelection(item: item)
-      } else {
-        let flags = NSEvent.ModifierFlags.currentModifierFlags
-        Task {
-          appState.history.select(item, flags: flags)
-        }
+    .onTapGesture(perform: activate)
+    .accessibilityAction {
+      Task { appState.history.select(item, flags: []) }
+    }
+    .accessibilityActions {
+      if let row = item.popupRow, row.isPinned, appState.history.activeArchiveStore != nil {
+        Button("Edit Pin") { appState.popup.editPin(row) }
       }
     }
   }

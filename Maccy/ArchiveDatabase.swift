@@ -180,7 +180,7 @@ struct ArchiveSnapshot: Equatable {
 
   var itemCount: Int { items.count }
   var representationCount: Int { items.reduce(0) { $0 + $1.representations.count } }
-  var pinCount: Int { items.filter { $0.pinKey != nil }.count }
+  var pinCount: Int { items.filter { $0.pinPosition != nil }.count }
   var searchDocumentCount: Int { items.filter { $0.searchTitle != nil || $0.searchText != nil }.count }
 }
 
@@ -1810,25 +1810,82 @@ final class ArchiveDatabase {
     }
   }
 
+  enum PinError: LocalizedError {
+    case unavailable, duplicateShortcut, orderChanged
+
+    var errorDescription: String? {
+      switch self {
+      case .unavailable: String(localized: "This item is no longer available as a pin.")
+      case .duplicateShortcut: String(localized: "Another pin already uses this shortcut.")
+      case .orderChanged: String(localized: "The pin list changed. Try moving the pin again.")
+      }
+    }
+  }
+
   func setPin(itemID: Int64, pin: String?, title: String?, at updatedAt: Date = Date()) throws {
     try pool.write { db in
-      guard let pin, !pin.isEmpty else {
+      guard let pin else {
         try db.execute(sql: "DELETE FROM pins WHERE item_id = ?", arguments: [itemID])
         return
       }
-
+      let itemIsVisible = try Bool.fetchOne(
+        db, sql: "SELECT deleted_at IS NULL FROM clipboard_items WHERE id = ?", arguments: [itemID]
+      )
+      guard itemIsVisible == true else { throw PinError.unavailable }
+      try Self.validatePinShortcut(pin, itemID: itemID, db: db)
       try db.execute(
         sql: """
           INSERT INTO pins (item_id, position, title, key, updated_at)
           VALUES (?, COALESCE((SELECT MAX(position) + 1 FROM pins), 0), ?, ?, ?)
           ON CONFLICT(item_id) DO UPDATE SET
-            title = excluded.title,
-            key = excluded.key,
-            updated_at = excluded.updated_at
+            title = excluded.title, key = excluded.key, updated_at = excluded.updated_at
         """,
         arguments: [itemID, title, pin, Self.archiveTimestamp(updatedAt)]
       )
     }
+  }
+
+  func editPin(itemID: Int64, shortcut: String, alias: String?) throws {
+    try pool.write { database in
+      try Self.validatePinShortcut(shortcut, itemID: itemID, db: database)
+      try database.execute(
+        sql: """
+          UPDATE pins SET key = ?, title = ?, updated_at = ? WHERE item_id = ?
+          AND EXISTS (SELECT 1 FROM clipboard_items WHERE id = pins.item_id AND deleted_at IS NULL)
+        """,
+        arguments: [shortcut, alias, Self.archiveTimestamp(Date()), itemID]
+      )
+      guard database.changesCount == 1 else { throw PinError.unavailable }
+    }
+  }
+
+  func reorderPins(itemIDs: [Int64]) throws {
+    try pool.write { database in
+      let current = try Int64.fetchAll(database, sql: """
+        SELECT pins.item_id FROM pins JOIN clipboard_items ON clipboard_items.id = pins.item_id
+        WHERE clipboard_items.deleted_at IS NULL ORDER BY pins.position, pins.item_id DESC
+        """)
+      guard current.count == itemIDs.count, Set(current) == Set(itemIDs) else { throw PinError.orderChanged }
+      guard current != itemIDs else { return }
+      let timestamp = Self.archiveTimestamp(Date())
+      for (position, id) in itemIDs.enumerated() {
+        try database.execute(
+          sql: "UPDATE pins SET position = ?, updated_at = ? WHERE item_id = ?",
+          arguments: [position, timestamp, id]
+        )
+      }
+    }
+  }
+
+  private static func validatePinShortcut(_ shortcut: String, itemID: Int64, db database: Database) throws {
+    guard !shortcut.isEmpty else { return }
+    let current = try String.fetchOne(database, sql: "SELECT key FROM pins WHERE item_id = ?", arguments: [itemID])
+    if current == shortcut { return }
+    let duplicate = try Bool.fetchOne(database, sql: """
+      SELECT EXISTS (SELECT 1 FROM pins JOIN clipboard_items ON clipboard_items.id = pins.item_id
+      WHERE clipboard_items.deleted_at IS NULL AND pins.key = ? COLLATE NOCASE AND pins.item_id != ?)
+      """, arguments: [shortcut, itemID]) ?? false
+    if duplicate { throw PinError.duplicateShortcut }
   }
 
   func replaceSearchDocument(itemID: Int64, title: String?, text: String?) throws {
@@ -3640,11 +3697,11 @@ private extension ArchiveDatabase {
   }
 
   static let assignedPinsSQL = """
-    SELECT DISTINCT pins.key
+    SELECT DISTINCT lower(pins.key)
     FROM pins
     JOIN clipboard_items ON clipboard_items.id = pins.item_id
     WHERE clipboard_items.deleted_at IS NULL
-      AND pins.key IS NOT NULL
+      AND pins.key IS NOT NULL AND pins.key != ''
     """
 
   static let recentItemsIndexSQL = """

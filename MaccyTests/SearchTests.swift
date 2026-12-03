@@ -234,6 +234,23 @@ class SearchTests: XCTestCase {
   }
 
   @MainActor
+  func testRemovingSelectedRowMakesRemainingRowLead() {
+    let history = History(popupHistoryStore: ControlledSearchStore())
+    let navigator = NavigationManager(history: history, footer: Footer())
+    let first = HistoryItemDecorator(HistoryItem(contents: []))
+    let second = HistoryItemDecorator(HistoryItem(contents: []))
+    history.items = [first, second]
+    navigator.select(item: first)
+    navigator.addToSelection(item: second)
+    XCTAssertEqual(navigator.leadSelection, second.id)
+
+    navigator.addToSelection(item: second)
+
+    XCTAssertEqual(navigator.selection.items.map(\.id), [first.id])
+    XCTAssertEqual(navigator.leadSelection, first.id)
+  }
+
+  @MainActor
   func testArchiveSearchPublishesFastMatchesAndKeepsSelectionWhenArchiveFinishes() async throws {
     Defaults[.searchMode] = .fuzzy
     let store = ControlledSearchStore()

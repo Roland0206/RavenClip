@@ -17,6 +17,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     statusItem.button?.action = #selector(performStatusItemClick)
     statusItem.button?.image = Defaults[.menuIcon].image
     statusItem.button?.imagePosition = .imageLeft
+    statusItem.button?.setAccessibilityLabel("RavenClip")
     statusItem.button?.target = self
     return statusItem
   }()

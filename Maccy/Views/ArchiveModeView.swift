@@ -154,6 +154,7 @@ private struct ArchiveModeToolbarView: View {
 private struct ArchiveModeActionBar: View {
   @Default(.pasteByDefault) private var pasteByDefault
   @Bindable var viewModel: ArchiveModeViewModel
+  @State private var editedPin: PopupHistoryRow?
   @Environment(\.ravenAppearancePalette) private var ravenPalette
 
   var body: some View {
@@ -191,6 +192,18 @@ private struct ArchiveModeActionBar: View {
       }
       .help(viewModel.selectedRow?.isPinned == true ? "Unpin" : "Pin")
       .disabled(!viewModel.canActOnSelection)
+
+      if let row = viewModel.selectedRow, row.isPinned, let store = viewModel.archivePinStore {
+        Button { editedPin = row } label: {
+          Label("Edit Pin", systemImage: "pin.circle").labelStyle(.iconOnly)
+        }
+        .help("Edit Pin")
+        .popover(item: $editedPin) { editing in
+          ArchivePinEditor(row: editing, store: store) { rows in
+            Task { await viewModel.pinEditorDidSave(rows) }
+          }
+        }
+      }
 
       Button(role: .destructive) {
         Task { await viewModel.deleteSelected() }
@@ -318,7 +331,7 @@ private struct ArchiveModeRowView: View {
 
         ArchiveModeBadge(systemImage: "number", text: "\(row.numberOfCopies)")
 
-        if row.isPinned, let pin = row.pin {
+        if let pin = row.pin, !KeyShortcut.create(character: pin).isEmpty {
           ArchiveModeBadge(systemImage: "keyboard", text: pin.uppercased())
         }
 
@@ -351,6 +364,8 @@ private struct ArchiveModeRowView: View {
           .accessibilityHidden(true)
       }
     }
+    .accessibilityElement(children: .combine)
+    .accessibilityAddTraits(isSelected ? .isSelected : [])
   }
 }
 

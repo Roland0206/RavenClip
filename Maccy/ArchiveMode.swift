@@ -112,6 +112,8 @@ final class ArchiveModeViewModel {
   @ObservationIgnored private let store: (any ArchiveBrowsingStore)?
   @ObservationIgnored private let pageSize: Int
   @ObservationIgnored private let pasteTarget: @MainActor () -> NSRunningApplication?
+  @ObservationIgnored private let onPinsChanged: @MainActor ([PopupHistoryRow]) -> Void
+  var archivePinStore: ArchivePopupHistoryStore? { store as? ArchivePopupHistoryStore }
   private var nextRecentCursor: PopupHistoryPageCursor?
   private var nextSearchOffset: Int?
   @ObservationIgnored private var previewLoadTask: Task<Void, Never>?
@@ -124,11 +126,13 @@ final class ArchiveModeViewModel {
   init(
     store: (any ArchiveBrowsingStore)? = ArchiveDatabaseBootstrap.archiveBrowsingStoreIfEnabled(),
     pageSize: Int = 50,
-    pasteTarget: @escaping @MainActor () -> NSRunningApplication? = { nil }
+    pasteTarget: @escaping @MainActor () -> NSRunningApplication? = { nil },
+    onPinsChanged: @escaping @MainActor ([PopupHistoryRow]) -> Void = { _ in }
   ) {
     self.store = store
     self.pageSize = pageSize
     self.pasteTarget = pasteTarget
+    self.onPinsChanged = onPinsChanged
   }
 }
 
@@ -298,10 +302,16 @@ extension ArchiveModeViewModel {
 
     do {
       try store.setPin(row, pin: nextPin(for: row, store: store))
+      if let archivePinStore { onPinsChanged(try archivePinStore.pinnedRows()) }
       await loadFirstPage()
     } catch {
       state = .failed(error.localizedDescription)
     }
+  }
+
+  func pinEditorDidSave(_ rows: [PopupHistoryRow]) async {
+    onPinsChanged(rows)
+    await loadFirstPage()
   }
 
   private func setSearchStatus(_ status: SearchStatus) {

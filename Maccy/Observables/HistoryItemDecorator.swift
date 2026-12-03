@@ -72,6 +72,10 @@ class HistoryItemDecorator: Identifiable, Hashable, HasVisibility {
 
   var title: String = ""
   var displayTitle: String { title.safeLayoutTitle }
+  var accessibilityTitle: String {
+    if !displayTitle.isEmpty { return String(displayTitle.prefix(160)) }
+    return hasImage ? String(localized: "Image") : String(localized: "Untitled clipboard item")
+  }
   var attributedTitle: AttributedString?
 
   var isVisible: Bool = true
@@ -205,10 +209,24 @@ class HistoryItemDecorator: Identifiable, Hashable, HasVisibility {
     return try materialize()
   }
 
+  var unaliasedTitle: String { popupRow?.originalTitle ?? title }
+
   func updatePin(_ pin: String?) {
     item?.pin = pin
     popupRow?.pin = pin
+    if pin == nil, var row = popupRow {
+      row.pinTitle = nil
+      row.pinPosition = nil
+      popupRow = row
+      title = row.title
+    }
     shortcuts = pin.map { KeyShortcut.create(character: $0) } ?? []
+  }
+
+  func updatePinMetadata(from row: PopupHistoryRow) {
+    popupRow = row
+    title = row.title
+    shortcuts = row.pin.map { KeyShortcut.create(character: $0) } ?? []
   }
 
   @MainActor

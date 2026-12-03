@@ -3,7 +3,7 @@ import SwiftUI
 struct MultipleSelectionListView<Element, ID, Content>: View
     where ID: Hashable, Content: View, ID == Element.ID, Element: Identifiable {
   var items: [Element]
-  var content: (Element?, Element, Element?, Int) -> Content
+  @ViewBuilder var content: (Element?, Element, Element?, Int) -> Content
 
   var body: some View {
     LazyVStack(spacing: 0) {

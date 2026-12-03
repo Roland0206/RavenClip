@@ -35,6 +35,18 @@ Each row includes elapsed milliseconds, resident-memory delta, output count, dup
 
 `SearchCache.build.*` times one cold build per scope. `SearchCache.prefix.*` times eight warm queries per scope with up to 24 results; the measurement includes reading result metadata, not payloads. RSS deltas reflect the whole test process, including allocator reuse. These rows exclude search scheduling, selection, and drawing.
 
+## Settings layout probe
+
+Set `TEST_RUNNER_RAVENCLIP_SETTINGS_PROBE=1` and run `ThemeWindowTests/testSettingsLayoutProbe` on an isolated macOS test host. It measures the first offscreen `NSHostingView` layout and the median of nine fresh-host layouts in the same process, in milliseconds.
+
+| Pane | First, before → after | Warm median, before → after |
+| --- | ---: | ---: |
+| General | 178.1 → 104.5 | 65.6 → 69.1 |
+| Appearance | 293.3 → 104.0 | 202.7 → 115.4 |
+| Storage | 216.8 → 116.2 | 148.7 → 95.0 |
+
+Measured in an isolated Debug build on macOS 27.2.1 / Xcode 27.2. The new viewport lays out one subtree instead of probing separate normal and scroll layouts. The Storage pane also no longer writes capture preferences while opening. The probe does not time the live window transition or interactions.
+
 ## Synthetic data controls
 
 Full harness defaults:

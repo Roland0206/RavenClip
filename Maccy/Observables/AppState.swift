@@ -16,6 +16,7 @@ class AppState: Sendable {
   var footer: Footer
   var navigator: NavigationManager
   var preview: SlideoutController
+  var editingArchivePin: PopupHistoryRow?
 
   var searchVisible: Bool {
     if !Defaults[.showSearch] { return false }
@@ -121,7 +122,10 @@ class AppState: Sendable {
     }
 
     if archiveModeWindowController == nil {
-      let viewModel = ArchiveModeViewModel(pasteTarget: { [weak self] in self?.archivePasteTarget })
+      let viewModel = ArchiveModeViewModel(
+        pasteTarget: { [weak self] in self?.archivePasteTarget },
+        onPinsChanged: { [weak self] rows in self?.history.refreshArchivePins(rows) }
+      )
       let hostingController = NSHostingController(rootView: ArchiveModeView(viewModel: viewModel))
       let window = NSWindow(contentViewController: hostingController)
       window.title = "Clipboard Archive"
@@ -140,54 +144,53 @@ class AppState: Sendable {
   @MainActor
   func openPreferences() { // swiftlint:disable:this function_body_length
     if settingsWindowController == nil {
-      settingsWindowController = SettingsWindowController(
-        panes: [
-          Settings.Pane(
-            identifier: Settings.PaneIdentifier.general,
-            title: NSLocalizedString("Title", tableName: "GeneralSettings", comment: ""),
-            toolbarIcon: NSImage.gearshape!
-          ) {
-            GeneralSettingsPane()
-          },
-          Settings.Pane(
-            identifier: Settings.PaneIdentifier.storage,
-            title: NSLocalizedString("Title", tableName: "StorageSettings", comment: ""),
-            toolbarIcon: NSImage.externaldrive!
-          ) {
-            StorageSettingsPane()
-          },
-          Settings.Pane(
-            identifier: Settings.PaneIdentifier.appearance,
-            title: NSLocalizedString("Title", tableName: "AppearanceSettings", comment: ""),
-            toolbarIcon: NSImage.paintpalette!
-          ) {
-            AppearanceSettingsPane()
-          },
-          Settings.Pane(
-            identifier: Settings.PaneIdentifier.pins,
-            title: NSLocalizedString("Title", tableName: "PinsSettings", comment: ""),
-            toolbarIcon: NSImage.pincircle!
-          ) {
-            PinsSettingsPane()
-              .environment(self)
-              .modelContainer(Storage.shared.container)
-          },
-          Settings.Pane(
-            identifier: Settings.PaneIdentifier.ignore,
-            title: NSLocalizedString("Title", tableName: "IgnoreSettings", comment: ""),
-            toolbarIcon: NSImage.nosign!
-          ) {
-            IgnoreSettingsPane()
-          },
-          Settings.Pane(
-            identifier: Settings.PaneIdentifier.advanced,
-            title: NSLocalizedString("Title", tableName: "AdvancedSettings", comment: ""),
-            toolbarIcon: NSImage.gearshape2!
-          ) {
-            AdvancedSettingsPane()
-          }
-        ]
-      )
+      var panes: [SettingsPaneConvertible] = [
+        Settings.Pane(
+          identifier: Settings.PaneIdentifier.general,
+          title: NSLocalizedString("Title", tableName: "GeneralSettings", comment: ""),
+          toolbarIcon: NSImage.gearshape!
+        ) {
+          GeneralSettingsPane()
+        },
+        Settings.Pane(
+          identifier: Settings.PaneIdentifier.storage,
+          title: NSLocalizedString("Title", tableName: "StorageSettings", comment: ""),
+          toolbarIcon: NSImage.externaldrive!
+        ) {
+          StorageSettingsPane()
+        },
+        Settings.Pane(
+          identifier: Settings.PaneIdentifier.appearance,
+          title: NSLocalizedString("Title", tableName: "AppearanceSettings", comment: ""),
+          toolbarIcon: NSImage.paintpalette!
+        ) {
+          AppearanceSettingsPane()
+        },
+        Settings.Pane(
+          identifier: Settings.PaneIdentifier.ignore,
+          title: NSLocalizedString("Title", tableName: "IgnoreSettings", comment: ""),
+          toolbarIcon: NSImage.nosign!
+        ) {
+          IgnoreSettingsPane()
+        },
+        Settings.Pane(
+          identifier: Settings.PaneIdentifier.advanced,
+          title: NSLocalizedString("Title", tableName: "AdvancedSettings", comment: ""),
+          toolbarIcon: NSImage.gearshape2!
+        ) {
+          AdvancedSettingsPane()
+        }
+      ]
+      if history.activeArchiveStore == nil {
+        panes.insert(Settings.Pane(
+          identifier: Settings.PaneIdentifier.pins,
+          title: NSLocalizedString("Title", tableName: "PinsSettings", comment: ""),
+          toolbarIcon: NSImage.pincircle!
+        ) {
+          PinsSettingsPane().environment(self).modelContainer(Storage.shared.container)
+        }, at: 3)
+      }
+      settingsWindowController = SettingsWindowController(panes: panes)
     }
     if let window = settingsWindowController?.window { ThemeWindows.shared.track(window) }
     settingsWindowController?.show()

@@ -110,6 +110,48 @@ final class ThemeWindowTests: XCTestCase {
   }
 
   #if DEBUG
+  func testStorageSettingsOpenWithoutChangingCaptureTypes() {
+    let previous = Defaults[.enabledPasteboardTypes]
+    defer { Defaults[.enabledPasteboardTypes] = previous }
+    let partialTypes: Set<NSPasteboard.PasteboardType> = [.string, .png]
+    Defaults[.enabledPasteboardTypes] = partialTypes
+    let host = NSHostingView(rootView: StorageSettingsPane())
+    host.frame = .init(x: 0, y: 0, width: 510, height: 680)
+    host.layoutSubtreeIfNeeded()
+    _ = host.fittingSize
+    XCTAssertEqual(Defaults[.enabledPasteboardTypes], partialTypes)
+  }
+
+  func testShortcutsRequireMappableSingleCharacter() {
+    XCTAssertTrue(KeyShortcut.create(character: "").isEmpty)
+    XCTAssertTrue(KeyShortcut.create(character: "ab").isEmpty)
+    XCTAssertTrue(KeyShortcut.create(character: "🦅").isEmpty)
+    XCTAssertEqual(KeyShortcut.create(character: "1").count, 3)
+  }
+
+  func testSettingsLayoutProbe() throws {
+    let enabled = ProcessInfo.processInfo.environment["RAVENCLIP_SETTINGS_PROBE"] == "1"
+    try XCTSkipUnless(TestingEnvironment.isEnabled && enabled, "Opt-in offscreen settings layout measurement")
+    let panes: [(String, () -> AnyView)] = [
+      ("General", { AnyView(GeneralSettingsPane()) }),
+      ("Appearance", { AnyView(AppearanceSettingsPane()) }),
+      ("Storage", { AnyView(StorageSettingsPane()) })
+    ]
+    for (name, makePane) in panes {
+      var samples: [TimeInterval] = []
+      for _ in 0..<10 {
+        let start = ProcessInfo.processInfo.systemUptime
+        let host = NSHostingView(rootView: makePane())
+        host.frame = .init(x: 0, y: 0, width: 710, height: 680)
+        host.layoutSubtreeIfNeeded()
+        _ = host.fittingSize
+        samples.append((ProcessInfo.processInfo.systemUptime - start) * 1_000)
+      }
+      let sorted = samples.dropFirst().sorted()
+      print("SETTINGS_PROBE \(name) first=\(samples[0])ms warm_median=\(sorted[sorted.count / 2])ms")
+    }
+  }
+
   func testHostedScreensRenderSelectedLightAndDarkPalettes() async throws {
     try XCTSkipUnless(TestingEnvironment.isEnabled, "Requires isolated preferences, pasteboard and archive")
     let savedTheme = Defaults[.maccyTheme], savedMode = Defaults[.maccyAppearanceMode]

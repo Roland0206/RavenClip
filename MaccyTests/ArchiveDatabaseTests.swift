@@ -115,6 +115,50 @@ final class ArchiveDatabaseTests: XCTestCase {
   }
 
   @MainActor
+  func testEditingAndReorderingArchivePinsPreservesCopyRepresentations() throws {
+    let url = tempDirectory.appending(path: "Archive.sqlite")
+    let database = try ArchiveDatabase.open(at: url)
+    let store = ArchivePopupHistoryStore(database: database)
+    let plain = Data("original".utf8)
+    let rich = Data(#"{\rtf1\ansi \b original}"#.utf8)
+    _ = try database.upsertLiveHistoryItem(historyItem(
+      title: "Original", contents: [content(.string, plain), content(.rtf, rich)]
+    ))
+    _ = try database.upsertLiveHistoryItem(historyItem(title: "Second", text: "second", lastCopiedAt: 200))
+    let snapshot = try database.archiveSnapshot()
+    let first = try itemID(titled: "Original", in: snapshot)
+    let second = try itemID(titled: "Second", in: snapshot)
+    try database.setPin(itemID: first, pin: "", title: nil)
+    try database.setPin(itemID: second, pin: "b", title: nil)
+
+    let rows = try store.pinnedRows()
+    XCTAssertEqual(rows.map(\.originalTitle), ["Original", "Second"])
+    let firstRow = try XCTUnwrap(rows.first)
+    XCTAssertTrue(firstRow.isPinned)
+    XCTAssertEqual(firstRow.pin, "")
+    XCTAssertThrowsError(try store.editPin(firstRow, shortcut: "B", alias: "Not saved"))
+    try store.editPin(firstRow, shortcut: "a", alias: "  Renamed  ")
+    XCTAssertThrowsError(try database.reorderPins(itemIDs: [second]))
+    XCTAssertThrowsError(try database.reorderPins(itemIDs: [second, second]))
+    try store.reorderPins(Array(rows.reversed()))
+
+    let reopened = ArchivePopupHistoryStore(database: try ArchiveDatabase.open(at: url))
+    let reordered = try reopened.pinnedRows()
+    XCTAssertEqual(reordered.map(\.title), ["Second", "Renamed"])
+    let renamed = try XCTUnwrap(reordered.last)
+    XCTAssertEqual(renamed.pin, "a")
+    XCTAssertEqual(renamed.originalTitle, "Original")
+    let payload = try reopened.materialize(renamed)
+    XCTAssertEqual(payload.title, "Original")
+    XCTAssertEqual(payload.contents.first { $0.type == NSPasteboard.PasteboardType.rtf.rawValue }?.value, rich)
+    XCTAssertEqual(payload.contents.first { $0.type == NSPasteboard.PasteboardType.string.rawValue }?.value, plain)
+
+    try reopened.setPin(renamed, pin: nil)
+    XCTAssertThrowsError(try reopened.editPin(renamed, shortcut: "", alias: "Stale editor"))
+    XCTAssertEqual(try reopened.pinnedRows().map(\.title), ["Second"])
+  }
+
+  @MainActor
   func testCachedTextSearchDropsRedactedDocumentEvenWhenItemStillExists() async throws {
     let url = tempDirectory.appending(path: "Archive.sqlite")
     let reader = try ArchiveDatabase.open(at: url)

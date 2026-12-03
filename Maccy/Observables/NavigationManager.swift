@@ -110,7 +110,8 @@ class NavigationManager { // swiftlint:disable:this type_body_length
 
     withTransaction(Transaction()) {
       selection = newSelectionState
-      leadHistoryItem = item
+      // Removing a row must not leave the preview or keyboard actions pointing at it.
+      leadHistoryItem = item.isSelected ? item : newSelectionState.items.last
       scrollTarget = leadSelection
     }
   }
@@ -195,9 +196,11 @@ class NavigationManager { // swiftlint:disable:this type_body_length
     item: HistoryItemDecorator? = nil,
     footerItem: FooterItem? = nil
   ) {
+    let previous = leadSelection
     isKeyboardNavigating = true
     isManualMultiSelect = false
     select(item: item, footerItem: footerItem)
+    if previous != leadSelection, let item { announceSelection(item) }
   }
 
   private func extendHistorySelectionFromKeyboardNavigation(
@@ -207,6 +210,19 @@ class NavigationManager { // swiftlint:disable:this type_body_length
   ) {
     isKeyboardNavigating = true
     extendSelection(from: fromItem, to: toItem, isRange: isRange)
+    announceSelection(toItem)
+  }
+
+  private func announceSelection(_ item: HistoryItemDecorator) {
+    guard AppState.shared.popup.isPresented, NSWorkspace.shared.isVoiceOverEnabled else { return }
+    let title = item.accessibilityTitle
+    let announcement = item.isPinned
+      ? String(localized: "Selected pin: \(title)")
+      : String(localized: "Selected: \(title)")
+    NSAccessibility.post(
+      element: NSApp, notification: .announcementRequested,
+      userInfo: [.announcement: announcement, .priority: NSAccessibilityPriorityLevel.medium.rawValue]
+    )
   }
 
   func reconcileSearchSelection() {

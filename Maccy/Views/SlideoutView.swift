@@ -117,18 +117,17 @@ where Content: View, Slideout: View {
       resizeDivider()
 
       VStack(spacing: 0) {
-        slideout()
-          .frame(
-            minWidth: controller.minimumSlideoutWidth,
-            idealWidth: !isSlideoutResizing ? controller.slideoutWidth.rounded() : nil,
-            maxWidth: !isSlideoutResizing ? controller.slideoutWidth.rounded() : nil,
-            alignment: .leading
-          )
-          .conditionalWidth(
-            controller.slideoutWidth.rounded(),
-            condition: isAnimating
-          )
-          .transition(.identity)
+        if controller.state != .closed {
+          slideout()
+            .frame(
+              minWidth: controller.minimumSlideoutWidth,
+              idealWidth: !isSlideoutResizing ? controller.slideoutWidth.rounded() : nil,
+              maxWidth: !isSlideoutResizing ? controller.slideoutWidth.rounded() : nil,
+              alignment: .leading
+            )
+            .conditionalWidth(controller.slideoutWidth.rounded(), condition: isAnimating)
+            .transition(.identity)
+        }
       }
       .environment(\.layoutDirection, .leftToRight)
       .fixedSize(

@@ -7,13 +7,9 @@ struct ConfirmationView<Content: View>: View {
   var body: some View {
     if let confirmation = item.confirmation, let suppressConfirmation = item.suppressConfirmation {
       content()
-        .onTapGesture {
-          if suppressConfirmation.wrappedValue {
-            item.action()
-          } else {
-            item.showConfirmation = true
-          }
-        }
+        .onTapGesture { activate() }
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { activate() }
         .confirmationDialog(confirmation.message, isPresented: $item.showConfirmation) {
           Text(confirmation.comment)
           Button(confirmation.confirm, role: .destructive) {
@@ -24,9 +20,17 @@ struct ConfirmationView<Content: View>: View {
         .dialogSuppressionToggle(isSuppressed: suppressConfirmation)
     } else {
       content()
-        .onTapGesture {
-          item.action()
-        }
+        .onTapGesture { activate() }
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { activate() }
+    }
+  }
+
+  private func activate() {
+    if item.confirmation != nil, item.suppressConfirmation?.wrappedValue == false {
+      item.showConfirmation = true
+    } else {
+      item.action()
     }
   }
 }

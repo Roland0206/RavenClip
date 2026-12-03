@@ -7,12 +7,10 @@ struct ListItemTitleView<Title: View>: View {
   var body: some View {
     if let attributedTitle {
       Text(attributedTitle)
-        .accessibilityIdentifier("copy-history-item")
         .lineLimit(1)
         .truncationMode(.middle)
     } else {
       title()
-        .accessibilityIdentifier("copy-history-item")
         .lineLimit(1)
         .truncationMode(.middle)
         // Workaround for macOS 26 to avoid flipped text

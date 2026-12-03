@@ -93,7 +93,7 @@ struct AdvancedSettingsPane: View {
     .frame(minWidth: 350, maxWidth: 450)
     .padding()
     .maccySettingsSectionBackground(inset: 8)
-    .maccySettingsViewport(width: 482)
+    .maccySettingsViewport(width: 510, preferredHeight: 490)
     .maccySettingsStyle()
   }
 

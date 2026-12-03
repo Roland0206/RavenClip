@@ -3,59 +3,7 @@ import Defaults
 import enum Settings.Settings
 
 struct StorageSettingsPane: View {
-  @Observable
-  class ViewModel {
-    var saveFiles = false {
-      didSet {
-        Defaults.withoutPropagation {
-          if saveFiles {
-            Defaults[.enabledPasteboardTypes].formUnion(StorageType.files.types)
-          } else {
-            Defaults[.enabledPasteboardTypes].subtract(StorageType.files.types)
-          }
-        }
-      }
-    }
-
-    var saveImages = false {
-      didSet {
-        Defaults.withoutPropagation {
-          if saveImages {
-            Defaults[.enabledPasteboardTypes].formUnion(StorageType.images.types)
-          } else {
-            Defaults[.enabledPasteboardTypes].subtract(StorageType.images.types)
-          }
-        }
-      }
-    }
-
-    var saveText = false {
-      didSet {
-        Defaults.withoutPropagation {
-          if saveText {
-            Defaults[.enabledPasteboardTypes].formUnion(StorageType.text.types)
-          } else {
-            Defaults[.enabledPasteboardTypes].subtract(StorageType.text.types)
-          }
-        }
-      }
-    }
-
-    private var observer: Defaults.Observation?
-
-    init() {
-      observer = Defaults.observe(.enabledPasteboardTypes) { change in
-        self.saveFiles = change.newValue.isSuperset(of: StorageType.files.types)
-        self.saveImages = change.newValue.isSuperset(of: StorageType.images.types)
-        self.saveText = change.newValue.isSuperset(of: StorageType.text.types)
-      }
-    }
-
-    deinit {
-      observer?.invalidate()
-    }
-  }
-
+  @Default(.enabledPasteboardTypes) private var enabledTypes
   @Default(.size) private var size
   @Default(.sortBy) private var sortBy
   @Default(.recognizeTextInImages) private var recognizeTextInImages
@@ -70,21 +18,20 @@ struct StorageSettingsPane: View {
   @Default(.archiveTextCacheAgeValue) private var searchCacheAgeValue
   @Default(.archiveTextCacheAgeUnit) private var searchCacheAgeUnit
 
-  @State private var viewModel = ViewModel()
   @State private var archiveUsage: ArchiveStorageUsage?
   @State private var usageUnavailable = false
   @State private var usageRevision = 0
 
   private var archiveStore: ArchivePopupHistoryStore? { History.shared.activeArchiveStore }
 
-  private let sizeFormatter: NumberFormatter = {
+  private static let sizeFormatter: NumberFormatter = {
     let formatter = NumberFormatter()
     formatter.minimum = 1
     formatter.maximum = 999
     return formatter
   }()
 
-  private let archiveCountFormatter: NumberFormatter = {
+  private static let archiveCountFormatter: NumberFormatter = {
     let formatter = NumberFormatter()
     formatter.minimum = 0
     formatter.maximum = 999_999
@@ -123,13 +70,24 @@ struct StorageSettingsPane: View {
     }
   }
 
+  private func saves(_ category: StorageType) -> Binding<Bool> {
+    Binding(
+      get: { enabledTypes.isSuperset(of: category.types) },
+      set: { enabled in
+        let previous = Defaults[.enabledPasteboardTypes]
+        let updated = enabled ? previous.union(category.types) : previous.subtracting(category.types)
+        if updated != previous { enabledTypes = updated }
+      }
+    )
+  }
+
   private var saveSection: Settings.Section {
     Settings.Section(bottomDivider: true, label: { Text("Save", tableName: "StorageSettings") }) {
-      Toggle(isOn: $viewModel.saveFiles) { Text("Files", tableName: "StorageSettings") }
+      Toggle(isOn: saves(.files)) { Text("Files", tableName: "StorageSettings") }
         .settingHelp(Text("Files", tableName: "StorageSettings"), Text("Save file references copied from Finder and other apps, not the contents of the files."))
-      Toggle(isOn: $viewModel.saveImages) { Text("Images", tableName: "StorageSettings") }
+      Toggle(isOn: saves(.images)) { Text("Images", tableName: "StorageSettings") }
         .settingHelp(Text("Images", tableName: "StorageSettings"), Text("Save image data when you copy an image."))
-      Toggle(isOn: $viewModel.saveText) { Text("Text", tableName: "StorageSettings") }
+      Toggle(isOn: saves(.text)) { Text("Text", tableName: "StorageSettings") }
         .settingHelp(Text("Text", tableName: "StorageSettings"), Text("Save supported text, including plain text, HTML, and rich text."))
       Text("SaveDescription", tableName: "StorageSettings")
         .controlSize(.small)
@@ -142,7 +100,7 @@ struct StorageSettingsPane: View {
   private var legacySizeSection: Settings.Section {
     Settings.Section(label: { Text("Size", tableName: "StorageSettings") }) {
       HStack {
-        TextField("", value: $size, formatter: sizeFormatter)
+        TextField("", value: $size, formatter: Self.sizeFormatter)
           .frame(width: 80)
         Stepper("", value: $size, in: 1...999).labelsHidden()
         SettingInfoButton(title: Text("Size", tableName: "StorageSettings"), explanation: Text("SizeTooltip", tableName: "StorageSettings"))
@@ -221,7 +179,7 @@ struct StorageSettingsPane: View {
 
       HStack {
         Text("Unpinned item limit:", tableName: "StorageSettings")
-        TextField("", value: $archiveMaximumItemCount, formatter: archiveCountFormatter)
+        TextField("", value: $archiveMaximumItemCount, formatter: Self.archiveCountFormatter)
           .frame(width: 80)
         Stepper("", value: $archiveMaximumItemCount, in: 0...999_999)
           .labelsHidden()

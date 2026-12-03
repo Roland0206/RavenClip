@@ -230,6 +230,46 @@ struct ContentView: View {
         VisualEffectView()
       }
 
+      popupBody
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .task {
+          do {
+            try await appState.history.load()
+          } catch {
+            appState.history.logger.error("Failed to load history: \(error.localizedDescription)")
+          }
+        }
+    }
+    .animation(.easeInOut(duration: 0.2), value: appState.searchVisible)
+    .environment(appState)
+    .environment(modifierFlags)
+    .environment(\.ravenAppearancePalette, ravenPalette)
+    .environment(\.scenePhase, scenePhase)
+    // FloatingPanel is not a scene, so let's implement custom scenePhase..
+    .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) {
+      if let window = $0.object as? NSWindow,
+         let bundleIdentifier = Bundle.main.bundleIdentifier,
+         window.identifier == NSUserInterfaceItemIdentifier(bundleIdentifier) {
+        scenePhase = .active
+      }
+    }
+    .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) {
+      if let window = $0.object as? NSWindow,
+         let bundleIdentifier = Bundle.main.bundleIdentifier,
+         window.identifier == NSUserInterfaceItemIdentifier(bundleIdentifier) {
+        scenePhase = .background
+      }
+    }
+  }
+
+  @ViewBuilder
+  private var popupBody: some View {
+    if let row = appState.editingArchivePin, let archive = appState.history.activeArchiveStore {
+      ArchivePinEditor(row: row, store: archive, onClose: { appState.editingArchivePin = nil }) { rows in
+        appState.history.refreshArchivePins(rows)
+      }
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+    } else {
       KeyHandlingView(searchQuery: $appState.history.searchQuery, searchFocused: $searchFocused) {
         VStack(spacing: 0) {
           SlideoutView(controller: appState.preview) {
@@ -264,34 +304,6 @@ struct ContentView: View {
           .frame(minHeight: 0)
           .layoutPriority(1)
         }
-      }
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .task {
-        do {
-          try await appState.history.load()
-        } catch {
-          appState.history.logger.error("Failed to load history: \(error.localizedDescription)")
-        }
-      }
-    }
-    .animation(.easeInOut(duration: 0.2), value: appState.searchVisible)
-    .environment(appState)
-    .environment(modifierFlags)
-    .environment(\.ravenAppearancePalette, ravenPalette)
-    .environment(\.scenePhase, scenePhase)
-    // FloatingPanel is not a scene, so let's implement custom scenePhase..
-    .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) {
-      if let window = $0.object as? NSWindow,
-         let bundleIdentifier = Bundle.main.bundleIdentifier,
-         window.identifier == NSUserInterfaceItemIdentifier(bundleIdentifier) {
-        scenePhase = .active
-      }
-    }
-    .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) {
-      if let window = $0.object as? NSWindow,
-         let bundleIdentifier = Bundle.main.bundleIdentifier,
-         window.identifier == NSUserInterfaceItemIdentifier(bundleIdentifier) {
-        scenePhase = .background
       }
     }
   }

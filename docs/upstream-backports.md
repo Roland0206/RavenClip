@@ -24,6 +24,14 @@ These changes follow the actual patches in `p0deje/Maccy`, rather than merging u
 
 **Not imported:** upstream's migration deleting previously stored unpersistable contents. No existing clipboard/archive data is purged. The custom SQLite archive already restricts stored representations to enabled types.
 
+## RavenClip adaptations
+
+- [f26dfbbc8](https://github.com/p0deje/Maccy/commit/f26dfbbc8): move the lead selection to a remaining row after removing a row from multi-select.
+- [f0b571e32](https://github.com/p0deje/Maccy/commit/f0b571e32): omit shortcuts for empty or unmappable keys; empty still means pinned in SQLite.
+- [VoiceOver improvements](https://github.com/p0deje/Maccy/pull/1448): group history row semantics, announce keyboard selection, label icon-only actions, and hide inactive controls from accessibility navigation.
+- [d21175f57](https://github.com/p0deje/Maccy/commit/d21175f57), [b0e0f9d6e](https://github.com/p0deje/Maccy/commit/b0e0f9d6e), and [74ac00bb2](https://github.com/p0deje/Maccy/commit/74ac00bb2): edit pin names and shortcuts in place and reorder pins in SQLite. Metadata edits preserve plain text, rich text, and original payloads. Keep Settings → Pins only for the legacy store.
+- [69ef58d5d](https://github.com/p0deje/Maccy/commit/69ef58d5d): build popup preview content only while the slideout is opening, open, or closing.
+
 ## Verification and limits
 
 Focused checks exercise upstream nearest-item cases, real isolated NSPasteboard filtering, dynamic/disabled type handling, native preview rendering, original image byte counts, retained image titles after symbol changes, and explicit copy modifiers across an asynchronous boundary. The modifier test preserves/restores clipboard contents and never injects a paste event.

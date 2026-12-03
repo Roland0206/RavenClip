@@ -36,6 +36,11 @@ class Sorter {
   func popupOrdering(by: By = Defaults[.sortBy]) -> (HistoryItemDecorator, HistoryItemDecorator) -> Bool {
     let pinsAtBottom = Defaults[.pinTo] == .bottom
     return { lhs, rhs in
+      if lhs.isPinned, rhs.isPinned {
+        let lhsPosition = lhs.popupRow?.pinPosition ?? Int.max
+        let rhsPosition = rhs.popupRow?.pinPosition ?? Int.max
+        if lhsPosition != rhsPosition { return lhsPosition < rhsPosition }
+      }
       if lhs.isPinned != rhs.isPinned {
         return pinsAtBottom ? lhs.isUnpinned : lhs.isPinned
       }

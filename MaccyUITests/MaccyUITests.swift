@@ -32,10 +32,7 @@ class MaccyUITests: XCTestCase {
   let html1 = "<a href='#'>foo</a>".data(using: .utf8)
   let html2 = "<a href='#'>bar</a>".data(using: .utf8)
 
-  let imageType = NSPredicate(
-    format: "elementType == %lu",
-    argumentArray: [XCUIElement.ElementType.image.rawValue]
-  )
+  let imageType = NSPredicate(format: "value IN %@", ["Recent image", "Pinned image"])
 
   var items: XCUIElementQuery {
     app.descendants(matching: .any).matching(identifier: "copy-history-item")
@@ -44,7 +41,7 @@ class MaccyUITests: XCTestCase {
   var itemTitles: [String] {
     items.allElementsBoundByIndex
       .sorted(by: { $0.frame.origin.y < $1.frame.origin.y })
-      .compactMap { $0.value as? String }
+      .map(\.label)
   }
 
   override func setUp() {
@@ -101,7 +98,7 @@ class MaccyUITests: XCTestCase {
     popUpWithMouse()
     search(copy2)
     assertSearchFieldValue(copy2)
-    assertExists(app.staticTexts[copy2])
+    assertExists(items[copy2])
     assertNotExists(items[copy1])
   }
 
@@ -178,7 +175,7 @@ class MaccyUITests: XCTestCase {
     popUpWithMouse()
     XCTAssertEqual(Array(itemTitles.prefix(2)), ["foo", "bar"])
 
-    let item = app.staticTexts["bar"].firstMatch
+    let item = items["bar"].firstMatch
     scrollIntoViewIfNeeded(item)
     hoverAndClick(item)
     XCTAssertEqual(pasteboard.data(forType: .rtf), rtf2)

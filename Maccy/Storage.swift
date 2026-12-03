@@ -17,13 +17,16 @@ struct PopupHistoryRow: Equatable, Identifiable {
 
   let id: String
   let source: Source
-  let title: String
+  let originalTitle: String
+  var pinTitle: String?
+  var title: String { pinTitle ?? originalTitle }
   let applicationBundleIdentifier: String?
   let sourceAppName: String?
   let firstCopiedAt: Date
   let lastCopiedAt: Date
   let numberOfCopies: Int
   var pin: String?
+  var pinPosition: Int?
   let archiveRecentCursor: ArchiveRecentPageCursor?
   let contents: [PopupHistoryRowContent]
   private let legacyItem: HistoryItem?
@@ -52,7 +55,9 @@ struct PopupHistoryRow: Equatable, Identifiable {
   static func == (lhs: PopupHistoryRow, rhs: PopupHistoryRow) -> Bool {
     lhs.id == rhs.id &&
       lhs.source == rhs.source &&
-      lhs.title == rhs.title &&
+      lhs.originalTitle == rhs.originalTitle &&
+      lhs.pinTitle == rhs.pinTitle &&
+      lhs.pinPosition == rhs.pinPosition &&
       lhs.applicationBundleIdentifier == rhs.applicationBundleIdentifier &&
       lhs.sourceAppName == rhs.sourceAppName &&
       lhs.firstCopiedAt == rhs.firstCopiedAt &&
@@ -67,7 +72,7 @@ struct PopupHistoryRow: Equatable, Identifiable {
     let objectID = ObjectIdentifier(item)
     id = "legacy-\(objectID)"
     source = .legacy(objectID)
-    title = item.title
+    originalTitle = item.title
     applicationBundleIdentifier = item.application
     sourceAppName = nil
     firstCopiedAt = item.firstCopiedAt
@@ -88,13 +93,15 @@ struct PopupHistoryRow: Equatable, Identifiable {
   init(archiveItem item: ArchiveItemSnapshot) {
     id = "archive-\(item.id)"
     source = .archive(id: item.id)
-    title = item.title ?? item.pinTitle ?? item.searchTitle ?? item.searchText ?? ""
+    originalTitle = item.title ?? item.searchTitle ?? item.searchText ?? ""
+    pinTitle = item.pinTitle.flatMap { $0.isEmpty ? nil : $0 }
+    pinPosition = item.pinPosition
     applicationBundleIdentifier = item.sourceAppBundleIdentifier
     sourceAppName = item.sourceAppName
     firstCopiedAt = popupArchiveDateFormatter.date(from: item.firstSeenAt) ?? .distantPast
     lastCopiedAt = popupArchiveDateFormatter.date(from: item.lastSeenAt) ?? .distantPast
     numberOfCopies = item.changeCount
-    pin = item.pinKey
+    pin = item.pinKey ?? (item.pinPosition == nil ? nil : "")
     archiveRecentCursor = ArchiveRecentPageCursor(lastCopiedAt: item.lastSeenAt, id: item.id)
     contents = item.representations.map { representation in
       PopupHistoryRowContent(
@@ -119,8 +126,8 @@ struct PopupHistoryRow: Equatable, Identifiable {
     item.firstCopiedAt = firstCopiedAt
     item.lastCopiedAt = lastCopiedAt
     item.numberOfCopies = archiveItem.changeCount
-    item.pin = archiveItem.pinKey
-    item.title = title
+    item.pin = archiveItem.pinKey ?? (archiveItem.pinPosition == nil ? nil : "")
+    item.title = archiveItem.title ?? originalTitle
     return item
   }
 }
@@ -436,7 +443,25 @@ struct ArchivePopupHistoryStore: PopupHistoryStore, ArchiveSearchHistoryStore, P
       throw PopupHistoryStoreError.unsupportedRow(row.id)
     }
 
-    try database.setPin(itemID: id, pin: pin, title: row.title)
+    try database.setPin(itemID: id, pin: pin, title: row.pinTitle)
+  }
+
+  func pinnedRows() throws -> [PopupHistoryRow] {
+    try database.pinnedItems().map(PopupHistoryRow.init(archiveItem:))
+  }
+
+  func editPin(_ row: PopupHistoryRow, shortcut: String, alias: String) throws {
+    guard case let .archive(id) = row.source else { throw PopupHistoryStoreError.unsupportedRow(row.id) }
+    let title = String(alias.trimmingCharacters(in: .whitespacesAndNewlines).prefix(250))
+    try database.editPin(itemID: id, shortcut: shortcut, alias: title.isEmpty ? nil : title)
+  }
+
+  func reorderPins(_ rows: [PopupHistoryRow]) throws {
+    let ids = try rows.map { row -> Int64 in
+      guard case let .archive(id) = row.source else { throw PopupHistoryStoreError.unsupportedRow(row.id) }
+      return id
+    }
+    try database.reorderPins(itemIDs: ids)
   }
 }
 

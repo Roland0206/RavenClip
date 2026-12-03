@@ -79,7 +79,17 @@ class Popup {
     isPresented = panel.isPresented
   }
 
+  @MainActor
+  func editPin(_ row: PopupHistoryRow) {
+    guard row.isPinned, AppState.shared.history.activeArchiveStore != nil else { return }
+    AppState.shared.editingArchivePin = row
+    if let panel = AppState.shared.appDelegate?.panel, panel.frame.height < 210 {
+      panel.verticallyResize(to: 210)
+    }
+  }
+
   func reset() {
+    AppState.shared.editingArchivePin = nil
     isPresented = false
     state = .toggle
     KeyboardShortcuts.enable(.popup)
@@ -163,6 +173,7 @@ class Popup {
   }
 
   private func handleKeyDown(_ event: NSEvent) -> NSEvent? {
+    guard AppState.shared.editingArchivePin == nil else { return event }
     if isHotKeyCode(Int(event.keyCode)) {
       if openOnCurrentTargetIfNeeded() {
         return nil

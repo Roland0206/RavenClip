@@ -82,8 +82,8 @@ struct CopyExtractedTextAction {
   var text: String? {
     guard let item = selectedImageItem else { return nil }
 
-    let trimmedText = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
-    return trimmedText.isEmpty ? nil : item.title
+    let trimmedText = item.unaliasedTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+    return trimmedText.isEmpty ? nil : item.unaliasedTitle
   }
 
   var isDisabled: Bool { text == nil }
@@ -155,7 +155,19 @@ struct ToolbarView: View {
           tableName: "PreviewItemView",
           replacementKey: "pinKey"
         )
+        .accessibilityLabel(shouldUnpin ? "Unpin" : "Pin")
         .disabled(pinActionDisabled)
+
+        if appState.history.activeArchiveStore != nil, appState.navigator.selection.count == 1,
+           let row = appState.navigator.leadHistoryItem?.popupRow, row.isPinned {
+          ToolbarButton {
+            appState.popup.editPin(row)
+          } label: {
+            Label("Edit Pin", systemImage: "pin.circle").labelStyle(.iconOnly)
+          }
+          .help("Edit Pin")
+          .accessibilityLabel("Edit Pin")
+        }
 
         ToolbarButton {
           appState.deleteSelection()
@@ -168,6 +180,7 @@ struct ToolbarView: View {
           tableName: "PreviewItemView",
           replacementKey: "deleteKey"
         )
+        .accessibilityLabel("Delete")
       }
 
       if appState.navigator.pasteStackSelected {
@@ -176,6 +189,7 @@ struct ToolbarView: View {
         } label: {
           Image(systemName: "stop")
         }
+        .accessibilityLabel("Stop Paste Stack")
       }
     }
   }

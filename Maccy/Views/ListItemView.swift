@@ -40,6 +40,9 @@ struct ListItemView<Title: View, ID: Hashable>: View {
   var selectionIndex: Int?
   var help: LocalizedStringKey?
   var selectionAppearance: SelectionAppearance = .none
+  var historyAccessibilityTitle: Text?
+  var isPinned = false
+  var isImageItem = false
   var trailingAction: AnyView? = nil
   @ViewBuilder var title: () -> Title
 
@@ -58,6 +61,7 @@ struct ListItemView<Title: View, ID: Hashable>: View {
         }
         .padding(.leading, 4)
         .padding(.vertical, 5)
+        .accessibilityHidden(true)
       }
 
       Spacer()
@@ -65,19 +69,20 @@ struct ListItemView<Title: View, ID: Hashable>: View {
 
       if let accessoryImage {
         Image(nsImage: accessoryImage)
-          .accessibilityIdentifier("copy-history-item")
+          .accessibilityHidden(true)
           .padding(.trailing, 5)
           .padding(.vertical, 5)
       }
 
       if let image {
         Image(nsImage: image)
-          .accessibilityIdentifier("copy-history-item")
+          .accessibilityHidden(historyAccessibilityTitle != nil)
           .padding(.trailing, 5)
           .padding(.vertical, 5)
       } else {
         ListItemTitleView(attributedTitle: attributedTitle, title: title)
           .padding(.trailing, 5)
+          .accessibilityHidden(historyAccessibilityTitle != nil)
       }
 
       Spacer()
@@ -106,6 +111,7 @@ struct ListItemView<Title: View, ID: Hashable>: View {
               KeyboardShortcutView(shortcut: shortcut)
                 .opacity(visible ? 1 : 0)
                 .frame(width: visible ? nil : 0)
+                .accessibilityHidden(!visible)
             }
           }
         }
@@ -132,5 +138,32 @@ struct ListItemView<Title: View, ID: Hashable>: View {
     .clipShape(selectionAppearance.rect(cornerRadius: Popup.cornerRadius))
     .hoverSelectionId(selectionId)
     .help(help ?? "")
+    .modifier(HistoryRowSemantics(title: historyAccessibilityTitle, selected: isSelected,
+                                  pinned: isPinned, isImage: isImageItem))
+  }
+}
+
+private struct HistoryRowSemantics: ViewModifier {
+  var title: Text?
+  let selected: Bool
+  let pinned: Bool
+  let isImage: Bool
+
+  private var rowValue: Text {
+    if isImage { return pinned ? Text("Pinned image") : Text("Recent image") }
+    return pinned ? Text("Pinned") : Text("Recent")
+  }
+
+  func body(content: Content) -> some View {
+    if let title {
+      content
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("copy-history-item")
+        .accessibilityLabel(title)
+        .accessibilityValue(rowValue)
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+    } else {
+      content
+    }
   }
 }
