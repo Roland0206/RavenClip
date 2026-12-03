@@ -1,4 +1,9 @@
 "Title" = "Appearance";
+"Theme" = "Theme:";
+"ThemeTooltip" = "Choose the theme for Maccy’s popup, Clipboard Archive, and settings.";
+"AppearanceMode" = "Appearance mode:";
+"AppearanceModeTooltip" = "System follows macOS. Light and Dark override it for Maccy windows.";
+"AppearanceModeFixedDark" = "This theme is always dark. Your appearance choice is kept.";
 "DisplayMode" = "Display mode:";
 "DisplayModeDialog" = "Dialog";
 "DisplayModeSidebar" = "Sidebar";

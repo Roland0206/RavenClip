@@ -125,6 +125,7 @@ class AppState: Sendable {
       window.setContentSize(NSSize(width: 900, height: 560))
       window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
       window.identifier = NSUserInterfaceItemIdentifier("org.p0deje.Maccy.archiveMode")
+      ThemeWindows.shared.track(window)
       archiveModeWindowController = NSWindowController(window: window)
     }
 
@@ -185,6 +186,7 @@ class AppState: Sendable {
         ]
       )
     }
+    if let window = settingsWindowController?.window { ThemeWindows.shared.track(window) }
     settingsWindowController?.show()
     settingsWindowController?.window?.orderFrontRegardless()
   }

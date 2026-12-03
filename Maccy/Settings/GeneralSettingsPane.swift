@@ -96,7 +96,7 @@ struct GeneralSettingsPane: View {
           copyModifier, pasteModifier, pasteWithoutFormatting
         ))
         .fixedSize(horizontal: false, vertical: true)
-        .foregroundStyle(.gray)
+        .maccySettingsMutedText()
         .controlSize(.small)
       }
 
@@ -112,12 +112,78 @@ struct GeneralSettingsPane: View {
         }
       }
     }
+    .maccySettingsSectionBackground(inset: 8)
+    .maccySettingsStyle()
   }
 
   private func refreshModifiers(_ sender: Sendable) {
     copyModifier = HistoryItemAction.copy.modifierFlags.description
     pasteModifier = HistoryItemAction.paste.modifierFlags.description
     pasteWithoutFormatting = HistoryItemAction.pasteWithoutFormatting.modifierFlags.description
+  }
+}
+
+extension View {
+  func maccySettingsStyle(themesText: Bool = true) -> some View {
+    modifier(MaccySettingsStyle(themesText: themesText))
+  }
+
+  func maccySettingsSectionBackground(inset: CGFloat) -> some View {
+    background { MaccySettingsSectionBackground(inset: inset) }
+  }
+
+  func maccySettingsListSurface() -> some View {
+    modifier(MaccySettingsListSurface())
+  }
+
+  func maccySettingsMutedText(fallback: Color = .gray) -> some View {
+    modifier(MaccySettingsMutedText(fallback: fallback))
+  }
+}
+
+private struct MaccySettingsStyle: ViewModifier {
+  @RavenAppearance private var palette
+  let themesText: Bool
+
+  func body(content: Content) -> some View {
+    content
+      .tint(palette?.accent)
+      .foregroundColor(themesText ? palette?.text : nil)
+      .background { palette?.surface }
+      .environment(\.ravenAppearancePalette, palette)
+  }
+}
+
+private struct MaccySettingsSectionBackground: View {
+  @Environment(\.ravenAppearancePalette) private var palette
+  let inset: CGFloat
+
+  var body: some View {
+    if let palette {
+      RoundedRectangle(cornerRadius: 10)
+        .fill(palette.section)
+        .padding(inset)
+    }
+  }
+}
+
+private struct MaccySettingsListSurface: ViewModifier {
+  @Environment(\.ravenAppearancePalette) private var palette
+
+  func body(content: Content) -> some View {
+    content
+      .scrollContentBackground(palette == nil ? .automatic : .hidden)
+      .alternatingRowBackgrounds(palette == nil ? .automatic : .disabled)
+      .background { palette?.field }
+  }
+}
+
+private struct MaccySettingsMutedText: ViewModifier {
+  @Environment(\.ravenAppearancePalette) private var palette
+  let fallback: Color
+
+  func body(content: Content) -> some View {
+    content.foregroundStyle(palette?.mutedText ?? fallback)
   }
 }
 

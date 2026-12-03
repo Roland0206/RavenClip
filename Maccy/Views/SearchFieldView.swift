@@ -12,9 +12,7 @@ struct SearchFieldView: View {
   var body: some View {
     ZStack {
       if let ravenPalette {
-        RoundedRectangle(cornerRadius: 10, style: .continuous)
-          .fill(ravenPalette.field)
-          .overlay { ravenPalette.searchOutline(isFocused: isSearchFocused) }
+        ThemedSearchFieldBackground(palette: ravenPalette, isFocused: isSearchFocused)
           .frame(height: 23)
       } else {
         RoundedRectangle(cornerRadius: Popup.cornerRadius, style: .continuous)
@@ -27,9 +25,13 @@ struct SearchFieldView: View {
         Image(systemName: "magnifyingglass")
           .frame(width: 11, height: 11)
           .padding(.leading, 5)
-          .opacity(0.8)
+          .foregroundColor(ravenPalette?.mutedText)
+          .opacity(ravenPalette == nil ? 0.8 : 1)
 
-        TextField(placeholder, text: $query)
+        TextField(placeholder, text: $query, prompt: ravenPalette.map { palette in
+          Text(placeholder).foregroundColor(palette.mutedText)
+        })
+          .foregroundColor(ravenPalette?.text)
           .disableAutocorrection(true)
           .lineLimit(1)
           .textFieldStyle(.plain)
@@ -43,15 +45,34 @@ struct SearchFieldView: View {
           } label: {
             Image(systemName: "xmark.circle.fill")
               .frame(width: 11, height: 11)
+              .foregroundColor(ravenPalette?.mutedText)
           }
           .buttonStyle(.plain)
-          .opacity(0.9)
+          .opacity(ravenPalette == nil ? 0.9 : 1)
 
           SearchStatusIndicator(status: status)
             .padding(.trailing, 5)
         }
       }
     }
+  }
+}
+
+struct ThemedSearchFieldBackground: View {
+  let palette: RavenAppearancePalette
+  let isFocused: Bool
+
+  var body: some View {
+    let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+    shape.fill(palette.field)
+      .overlay {
+        shape.strokeBorder(
+          palette.searchOutlineColor(isFocused: isFocused),
+          lineWidth: palette.searchOutlineWidth(isFocused: isFocused)
+        )
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+      }
   }
 }
 

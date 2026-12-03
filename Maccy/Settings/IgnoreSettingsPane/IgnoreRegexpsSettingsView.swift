@@ -25,7 +25,9 @@ struct IgnoreRegexpsSettingsView: View {
           .id(regexp)
           .tag(index)
         }
-      }.onDeleteCommand {
+      }
+      .maccySettingsListSurface()
+      .onDeleteCommand {
         removeSelection()
       }
 
@@ -45,9 +47,11 @@ struct IgnoreRegexpsSettingsView: View {
 
       Text("IgnoredRegexpsDescription", tableName: "IgnoreSettings")
         .fixedSize(horizontal: false, vertical: true)
-        .foregroundStyle(.gray)
+        .maccySettingsMutedText()
         .controlSize(.small)
-    }.padding()
+    }
+    .padding()
+    .maccySettingsSectionBackground(inset: 4)
   }
 
   static func commit(_ draft: String, at index: Int, replacing pattern: String) -> IgnoredRegexps.ValidationError? {

@@ -1,9 +1,11 @@
 import AppKit
 import SwiftUI
 import Defaults
-import Settings
+import enum Settings.Settings
 
 struct AppearanceSettingsPane: View {
+  @Default(.maccyTheme) private var storedTheme
+  @Default(.maccyAppearanceMode) private var appearanceMode
   @Default(.popupDisplayMode) private var popupDisplayMode
   @Default(.popupPosition) private var popupAt
   @Default(.popupScreen) private var popupScreen
@@ -52,8 +54,17 @@ struct AppearanceSettingsPane: View {
     return formatter
   }()
 
+  private var theme: MaccyTheme { storedTheme ?? MaccyTheme.current }
+
+  private var themeSelection: Binding<MaccyTheme> {
+    Binding(get: { theme }, set: { MaccyTheme.current = $0 })
+  }
+
   var body: some View {
     Settings.Container(contentWidth: 650) {
+      themeSection
+      appearanceModeSection
+
       Settings.Section(label: { Text("DisplayMode", tableName: "AppearanceSettings") }) {
         Picker("", selection: $popupDisplayMode) {
           ForEach(PopupDisplayMode.allCases) { mode in
@@ -171,11 +182,6 @@ struct AppearanceSettingsPane: View {
       }
 
       Settings.Section(title: "") {
-        Defaults.Toggle(key: .useRavenAppearance) {
-          Text("Use Raven appearance")
-        }
-        .help("Use the Raven palette for the popup and Clipboard Archive.")
-
         Defaults.Toggle(key: .showSpecialSymbols) {
           Text("ShowSpecialSymbols", tableName: "AppearanceSettings")
         }
@@ -233,9 +239,58 @@ struct AppearanceSettingsPane: View {
         OpenPreferencesWarningView(showFooter: showFooter)
       }
     }
+    .maccySettingsSectionBackground(inset: 8)
+    .maccySettingsStyle()
     .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in
       screens = NSScreen.screens
     }
+  }
+
+  private var themeSection: Settings.Section {
+    let title = appearanceText("Theme", "Theme:")
+    return Settings.Section(label: { title }) {
+      Picker(selection: themeSelection) {
+        ForEach(MaccyTheme.allCases, id: \.self) { theme in
+          Text(theme.title).tag(theme)
+        }
+      } label: {
+        title
+      }
+      .labelsHidden()
+      .frame(width: 141, alignment: .leading)
+      .help(appearanceText("ThemeTooltip", "Choose the theme for Maccy’s popup, Clipboard Archive, and settings."))
+    }
+  }
+
+  private var appearanceModeSection: Settings.Section {
+    let title = appearanceText("AppearanceMode", "Appearance mode:")
+    return Settings.Section(bottomDivider: true, label: { title }) {
+      HStack {
+        Picker(selection: $appearanceMode) {
+          ForEach(MaccyAppearanceMode.allCases, id: \.self) { mode in
+            Text(mode.title).tag(mode)
+          }
+        } label: {
+          title
+        }
+        .labelsHidden()
+        .frame(width: 141, alignment: .leading)
+        .help(appearanceText(
+          "AppearanceModeTooltip", "System follows macOS. Light and Dark override it for Maccy windows."
+        ))
+        .disabled(!theme.supportsAppearance)
+
+        if !theme.supportsAppearance {
+          appearanceText("AppearanceModeFixedDark", "This theme is always dark. Your appearance choice is kept.")
+            .font(.caption)
+            .maccySettingsMutedText(fallback: .secondary)
+        }
+      }
+    }
+  }
+
+  private func appearanceText(_ key: StaticString, _ fallback: String.LocalizationValue) -> Text {
+    Text(LocalizedStringResource(key, defaultValue: fallback, table: "AppearanceSettings"))
   }
 
   @ViewBuilder
@@ -295,7 +350,7 @@ struct OpenPreferencesWarningView: View {
       .fixedSize(horizontal: false, vertical: true)
       .opacity(warningOpacity)
       .controlSize(.small)
-      .foregroundStyle(.gray)
+      .maccySettingsMutedText()
   }
 }
 

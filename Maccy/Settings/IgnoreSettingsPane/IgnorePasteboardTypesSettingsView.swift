@@ -26,6 +26,7 @@ struct IgnorePasteboardTypesSettingsView: View {
           .focused($focus, equals: type)
         }
       }
+      .maccySettingsListSurface()
       .onDeleteCommand {
         remove(selection)
       }
@@ -53,10 +54,11 @@ struct IgnorePasteboardTypesSettingsView: View {
 
       Text("IgnoredPasteboardTypesDescription", tableName: "IgnoreSettings")
         .fixedSize(horizontal: false, vertical: true)
-        .foregroundStyle(.gray)
+        .maccySettingsMutedText()
         .controlSize(.small)
     }
     .padding()
+    .maccySettingsSectionBackground(inset: 4)
   }
 
   private func remove(_ type: String?) {

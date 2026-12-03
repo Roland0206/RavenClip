@@ -5,52 +5,67 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 private let sample = "Draft the spring garden plan before Friday."
-private let renderScale = 2
-private let firstSectionTop: CGFloat = 102
-private let sectionStride: CGFloat = 332
-private let editorOffset: CGFloat = 137
+private let renderScale = 1
+private let firstSectionTop: CGFloat = 88
+private let sectionStride: CGFloat = 334
 
 private struct AppearanceCase {
-    let label: String
+    let theme: MaccyTheme
     let scheme: ColorScheme
-    let increased: Bool
+    var increased = false
+    var showNative = false
+
+    var ravenID: String {
+        switch theme {
+        case .brownPlum: "brown-plum"
+        case .ghostTypeCharcoal: "ghost-type-charcoal"
+        default: theme.rawValue
+        }
+    }
+
+    var isAdaptive: Bool { ReviewWindowThemeRegistry.adaptiveThemeIDs.contains(ravenID) }
 
     var ravenTheme: RavenMacTheme {
-        RavenMacTheme(themeID: "raven", preference: .system, systemIsDark: scheme == .dark, increasedContrast: increased)
+        RavenMacTheme(themeID: ravenID, preference: .system, systemIsDark: scheme == .dark, increasedContrast: increased)
     }
 
     var maccyPalette: RavenAppearancePalette {
-        RavenAppearancePalette(colorScheme: scheme, contrast: increased ? .increased : .standard)
+        RavenAppearancePalette(theme: theme, colorScheme: scheme, contrast: increased ? .increased : .standard)
     }
 
-    var appKit: NSAppearance {
-        let name: NSAppearance.Name = switch (scheme, increased) {
-        case (.light, false): .aqua
-        case (.dark, false): .darkAqua
-        case (.light, true): .accessibilityHighContrastAqua
-        case (.dark, true): .accessibilityHighContrastDarkAqua
-        @unknown default: fatalError("Unknown color scheme")
+    var systemLabel: String {
+        let system = scheme == .dark ? "Dark system" : "Light system"
+        return increased ? system + " · Increased Contrast" : system
+    }
+
+    func appearance(dark: Bool, increased: Bool) -> NSAppearance {
+        let name: NSAppearance.Name = switch (dark, increased) {
+        case (false, false): .aqua
+        case (true, false): .darkAqua
+        case (false, true): .accessibilityHighContrastAqua
+        case (true, true): .accessibilityHighContrastDarkAqua
         }
         return NSAppearance(named: name)!
     }
 }
 
 private let cases = [
-    AppearanceCase(label: "Light", scheme: .light, increased: false),
-    AppearanceCase(label: "Dark", scheme: .dark, increased: false),
-    AppearanceCase(label: "Light · Increased Contrast", scheme: .light, increased: true),
-    AppearanceCase(label: "Dark · Increased Contrast", scheme: .dark, increased: true),
+    AppearanceCase(theme: .raven, scheme: .light, showNative: true),
+    AppearanceCase(theme: .raven, scheme: .dark, showNative: true),
+    AppearanceCase(theme: .raven, scheme: .light, increased: true),
+    AppearanceCase(theme: .raven, scheme: .dark, increased: true),
+    AppearanceCase(theme: .fjord, scheme: .dark),
+    AppearanceCase(theme: .paper, scheme: .light),
+    AppearanceCase(theme: .brownPlum, scheme: .light),
+    AppearanceCase(theme: .ghostTypeCharcoal, scheme: .light),
 ]
 
-// Standalone design reconstruction of TransientStatusOverlayController's passive success view.
-// Calling the controller or OverlayActions.place would order real windows on screen.
-@MainActor private func resultView(theme: ReviewWindowTheme) -> NSView {
-    let panel = NSView(frame: NSRect(x: 0, y: 0, width: 360, height: 76))
-    panel.wantsLayer = true
-    panel.layer?.cornerRadius = 14
-    panel.layer?.borderWidth = 1
-    panel.layer?.backgroundColor = NSColor(hex: theme.panelBackground, alpha: 0.97).cgColor
-    panel.layer?.borderColor = NSColor(hex: theme.panelBorder, alpha: 0.98).cgColor
+// Model-free reconstruction of the passive success content and visible hover controls.
+// StatusSurface is the production view; the controller and OverlayActions window are not used.
+@MainActor private func resultView(theme: ReviewWindowTheme) -> StatusSurface {
+    let panel = StatusSurface(frame: NSRect(x: 0, y: 0, width: 360, height: 76))
+    let usesGlass = panel.apply(theme: theme, compact: false, reduceTransparency: false)
+    precondition(!usesGlass, "Normal result must be opaque")
 
     let icon = NSTextField(labelWithString: "✓")
     icon.font = .systemFont(ofSize: 20, weight: .semibold)
@@ -72,11 +87,12 @@ private let cases = [
     row.alignment = .centerY
     row.spacing = 12
     row.translatesAutoresizingMaskIntoConstraints = false
-    panel.addSubview(row)
+    let body = panel.body
+    body.addSubview(row)
     NSLayoutConstraint.activate([
-        row.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 12),
-        row.centerYAnchor.constraint(equalTo: panel.centerYAnchor),
-        row.trailingAnchor.constraint(lessThanOrEqualTo: panel.trailingAnchor, constant: -32),
+        row.leadingAnchor.constraint(equalTo: body.leadingAnchor, constant: 12),
+        row.centerYAnchor.constraint(equalTo: body.centerYAnchor),
+        row.trailingAnchor.constraint(lessThanOrEqualTo: body.trailingAnchor, constant: -32),
     ])
 
     for (index, symbol) in ["arrow.up.and.down.and.arrow.left.and.right", "pencil", "xmark"].enumerated() {
@@ -92,7 +108,7 @@ private let cases = [
         button.layer?.borderWidth = 1
         button.layer?.backgroundColor = NSColor(hex: theme.secondaryButtonBackground).cgColor
         button.layer?.borderColor = NSColor(hex: theme.secondaryButtonBorder).cgColor
-        panel.addSubview(button)
+        body.addSubview(button)
     }
     return panel
 }
@@ -112,9 +128,10 @@ private let cases = [
     return bitmap.cgImage!
 }
 
-// Synthetic popup fragment: genuine SearchFieldView, model-free history rows.
+// Genuine SearchFieldView; model-free popup and history rows. Native uses a solid
+// stand-in because app-window materials cannot be evaluated against an offscreen canvas.
 private struct MaccyFixture: View {
-    let palette: RavenAppearancePalette
+    let palette: RavenAppearancePalette?
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Popup.cornerRadius + Popup.horizontalPadding, style: .continuous)
@@ -125,10 +142,14 @@ private struct MaccyFixture: View {
             row("Spring seed inventory", key: "⌘2")
             row("Spring workshop dates", key: "⌘3")
         }
-        .padding(5)
+        .padding(Popup.horizontalPadding)
         .frame(width: 380)
-        .background(palette.surface, in: shape)
-        .overlay { shape.strokeBorder(palette.edge, lineWidth: palette.outlineWidth) }
+        .background(palette?.surface ?? Color(nsColor: .windowBackgroundColor), in: shape)
+        .overlay {
+            if let palette {
+                shape.strokeBorder(palette.frameEdge, lineWidth: palette.outlineWidth)
+            }
+        }
         .environment(\.ravenAppearancePalette, palette)
         .environment(AppState())
     }
@@ -141,10 +162,10 @@ private struct MaccyFixture: View {
         }
         .padding(.horizontal, 10)
         .frame(minHeight: Popup.itemHeight)
-        .foregroundStyle(selected ? palette.text : .primary)
-        .background(selected ? palette.selection : .white.opacity(0.001))
+        .foregroundStyle(palette?.text ?? (selected ? .white : .primary))
+        .background(selected ? (palette?.selection ?? Color.accentColor.opacity(0.8)) : .white.opacity(0.001))
         .overlay(alignment: .leading) {
-            if selected {
+            if selected, let palette, palette.selectionRailWidth > 0 {
                 Capsule()
                     .fill(palette.accent)
                     .frame(width: palette.selectionRailWidth)
@@ -156,10 +177,17 @@ private struct MaccyFixture: View {
     }
 }
 
+@MainActor private func maccyImage(palette: RavenAppearancePalette?, dark: Bool, appearance: NSAppearance) -> CGImage {
+    let host = NSHostingView(rootView: MaccyFixture(palette: palette).environment(\.colorScheme, dark ? .dark : .light))
+    host.appearance = appearance
+    host.frame.size = host.fittingSize
+    return snapshot(host)
+}
+
 @MainActor private struct Sheet {
     let context: CGContext
-    static let width = 892
-    static let height = 1460
+    static let width = 832
+    static let height = Int(firstSectionTop + CGFloat(cases.count) * sectionStride) + 10
 
     init() {
         context = CGContext(
@@ -215,49 +243,24 @@ private func contrast(_ first: Color, _ second: Color) -> Double {
     return (max(a, b) + 0.05) / (min(a, b) + 0.05)
 }
 
-private func sampleSRGB(_ image: CGImage, x: Int, y: Int) -> Color {
-    let crop = image.cropping(to: CGRect(x: x, y: y, width: 1, height: 1))!
-    var pixel = [UInt8](repeating: 0, count: 4)
-    pixel.withUnsafeMutableBytes { bytes in
-        let context = CGContext(data: bytes.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
-                                space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue)!
-        context.draw(crop, in: CGRect(x: 0, y: 0, width: 1, height: 1))
-    }
-    return Color(.sRGB, red: Double(pixel[0]) / 255, green: Double(pixel[1]) / 255, blue: Double(pixel[2]) / 255)
-}
+private func audit(_ mode: AppearanceCase, theme: ReviewWindowTheme, palette: RavenAppearancePalette) {
+    let selected = contrast(palette.text, palette.selection)
+    let fieldText = contrast(palette.text, palette.field)
+    let fieldMuted = contrast(palette.mutedText, palette.field)
+    let focus = contrast(palette.searchOutlineColor(isFocused: true), palette.field)
+    let rail = contrast(palette.accent, palette.selection)
+    precondition(min(selected, fieldText, fieldMuted) >= 4.5 && focus >= 3,
+                 "Maccy text or focus contrast regression: \(theme.name) / \(mode.systemLabel)")
+    precondition(mode.increased ? palette.selectionRailWidth > 0 && rail >= 3 : palette.selectionRailWidth == 0,
+                 "Maccy selection rail regression: \(theme.name) / \(mode.systemLabel)")
 
-@MainActor private func audit(_ image: CGImage) {
-    print("Appearance | Maccy selected text / focus outline / popup outline / rail | RavenVoice result title / result hint / editor text / rendered editor header (estimate)")
-    for (index, mode) in cases.enumerated() {
-        let palette = mode.maccyPalette
-        let theme = mode.ravenTheme.colors.base
-        if !mode.increased {
-            let roles = [("surface", palette.surface, theme.windowBackground), ("field", palette.field, theme.fieldBackground),
-                         ("edge", palette.edge, theme.windowBorder), ("text", palette.text, theme.bodyText),
-                         ("accent", palette.accent, theme.accent), ("selection", palette.selection, theme.selectionBackground)]
-            for (name, color, hex) in roles {
-                let a = color.resolve(in: EnvironmentValues()), b = Color(hex: hex).resolve(in: EnvironmentValues())
-                precondition(max(abs(a.red - b.red), abs(a.green - b.green), abs(a.blue - b.blue), abs(a.opacity - b.opacity)) < 0.001,
-                             "Shared Raven role drift: \(mode.label) \(name) should match \(hex)")
-            }
-        }
-        // OverlayTranscriptEditor draws text directly on the same opaque panel surface as its title.
-        let editorText = contrast(Color(hex: theme.bodyText), Color(hex: theme.panelBackground))
-        let resultTitle = contrast(Color(hex: theme.titleText), Color(hex: theme.panelBackground))
-        let resultHint = contrast(Color(hex: theme.hintText), Color(hex: theme.panelBackground))
-        let selected = contrast(palette.text, palette.selection)
-        let focus = contrast(palette.accent, palette.field)
-        let edge = contrast(palette.edge, palette.surface)
-        let rail = contrast(palette.accent, palette.selection)
-        precondition(selected >= 4.5 && min(focus, edge, rail) >= 3, "Maccy palette contrast regression: \(mode.label)")
-        // Sample an empty part of the editor title band on the composited sheet.
-        let headerY = firstSectionTop + CGFloat(index) * sectionStride + editorOffset + 13
-        let header = sampleSRGB(image, x: 250 * renderScale, y: Int(headerY) * renderScale)
-        let title = contrast(Color(hex: theme.titleText), header)
-        print(mode.label + String(format: " | %.2f / %.2f / %.2f / %.2f | %.2f / %.2f / %.2f / %.2f",
-                                  selected, focus, edge, rail, resultTitle, resultHint, editorText, title))
-    }
+    let panel = Color(hex: theme.panelBackground)
+    let resultTitle = contrast(Color(hex: theme.titleText), panel)
+    let resultHint = contrast(Color(hex: theme.hintText), panel)
+    let editorText = contrast(Color(hex: theme.bodyText), panel)
+    let railLabel = mode.increased ? String(format: "%.2f", rail) : "—"
+    print("\(theme.name) / \(mode.systemLabel)" + String(format: " | %.2f / %.2f / %.2f / %.2f / %@ | %.2f / %.2f / %.2f",
+                          selected, fieldText, fieldMuted, focus, railLabel, resultTitle, resultHint, editorText))
 }
 
 @main struct RenderComparison {
@@ -266,40 +269,52 @@ private func sampleSRGB(_ image: CGImage, x: Int, y: Int) -> Color {
         guard CommandLine.arguments.count == 2 else { fatalError("Usage: render-comparison OUTPUT") }
         let sheet = Sheet()
         sheet.fill(0, 0, CGFloat(Sheet.width), CGFloat(Sheet.height), color: NSColor(hex: "#edf1f5"))
-        sheet.text("Appearance comparison", 36, 24, size: 31, weight: .bold)
-        sheet.text("RavenVoice and Maccy  /  Offscreen design render · Synthetic text · No live UI", 36, 67, size: 13)
+        sheet.text("Appearance comparison", 26, 18, size: 28, weight: .bold)
+        sheet.text("RavenVoice and Maccy  /  Offscreen design render · Synthetic text · No live UI", 26, 55, size: 13)
+        print("Preset / system | Maccy selected text / search text / search muted text / focus outline / rail | RavenVoice result title / result hint / editor text")
         for (index, mode) in cases.enumerated() {
             let start = firstSectionTop + CGFloat(index) * sectionStride
-            let light = mode.scheme == .light
-            sheet.fill(24, start, 844, 318, color: .white)
-            sheet.fill(34, start + 51, 824, 257, color: NSColor(hex: light ? "#e7ebf0" : "#20252d"))
-            sheet.text(mode.label, 42, start + 7, size: 17, weight: .bold)
-            sheet.text("RavenVoice · Result + editor", 46, start + 31, size: 12, weight: .semibold)
-            sheet.text("Maccy · Search + selected row", 466, start + 31, size: 12, weight: .semibold)
-            let palette = mode.maccyPalette
             let macTheme = mode.ravenTheme
-            precondition(macTheme.colors.base.id == (light ? "raven-light" : "raven"), "RavenVoice theme asset did not load")
-            mode.appKit.performAsCurrentDrawingAppearance {
-                let result = resultView(theme: macTheme.colors.base)
-                result.appearance = mode.appKit
-                sheet.image(snapshot(result), 46, start + 59)
-                let editor = OverlayTranscriptEditor(text: sample, theme: macTheme, save: { _ in }, cancel: {})
-                editor.appearance = mode.appKit
-                sheet.image(snapshot(editor), 46, start + editorOffset)
-                let host = NSHostingView(rootView: MaccyFixture(palette: palette).environment(\.colorScheme, mode.scheme))
-                host.appearance = mode.appKit
-                host.frame.size = host.fittingSize
-                sheet.image(snapshot(host), 466, start + 59)
+            let theme = macTheme.colors.base
+            let expectedID = mode.isAdaptive && mode.scheme == .light ? mode.ravenID + "-light" : mode.ravenID
+            guard let resource = Bundle.main.url(forResource: expectedID, withExtension: "json"),
+                  try JSONDecoder().decode(ReviewWindowTheme.self, from: Data(contentsOf: resource)) == theme else {
+                fatalError("Production RavenVoice resolver didn't load \(expectedID).json")
             }
-            let focusWidth = Int(palette.searchOutlineWidth(isFocused: true))
-            let railWidth = Int(palette.selectionRailWidth)
-            let noteColor = light ? "#3e4c5c" : "#d6dfe8"
-            sheet.text("Focused outline: \(focusWidth) pt  ·  Selection rail: \(railWidth) pt",
-                       467, start + 185, size: 12, color: noteColor)
+            let palette = mode.maccyPalette
+            audit(mode, theme: theme, palette: palette)
+            let dark = macTheme.isDark
+            sheet.fill(16, start, 800, sectionStride - 8, color: .white)
+            sheet.fill(22, start + 35, 788, sectionStride - 49, color: NSColor(hex: dark ? "#20252d" : "#e7ebf0"))
+            sheet.text(theme.name, 28, start + 7, size: 17, weight: .bold)
+            sheet.text(mode.systemLabel + (mode.isAdaptive ? "" : " · Fixed dark preset"), 426, start + 10, size: 12, weight: .semibold)
+            let noteColor = dark ? "#d6dfe8" : "#3e4c5c"
+            sheet.text("RavenVoice · Result + editor", 30, start + 42, size: 12, weight: .semibold, color: noteColor)
+            sheet.text("Maccy · Search + selected row", 426, start + 42, size: 12, weight: .semibold, color: noteColor)
+            let ravenAppearance = macTheme.windowAppearance ?? mode.appearance(dark: dark, increased: mode.increased)
+            ravenAppearance.performAsCurrentDrawingAppearance {
+                let result = resultView(theme: theme)
+                result.appearance = ravenAppearance
+                sheet.image(snapshot(result), 30, start + 61)
+                let editor = OverlayTranscriptEditor(text: sample, theme: macTheme, save: { _ in }, cancel: {})
+                editor.appearance = ravenAppearance
+                sheet.image(snapshot(editor), 30, start + 145)
+            }
+            let maccyAppearance = mode.appearance(dark: dark, increased: mode.increased)
+            maccyAppearance.performAsCurrentDrawingAppearance {
+                sheet.image(maccyImage(palette: palette, dark: dark, appearance: maccyAppearance), 426, start + 61)
+                if mode.showNative {
+                    sheet.text("Maccy · Native controls (solid backdrop)", 426, start + 185, size: 12, weight: .semibold, color: noteColor)
+                    sheet.image(maccyImage(palette: nil, dark: dark, appearance: maccyAppearance), 426, start + 202)
+                }
+            }
+            if !mode.showNative {
+                let focus = Double(palette.searchOutlineWidth(isFocused: true)).formatted(.number.locale(Locale(identifier: "en_US")))
+                let rail = Int(palette.selectionRailWidth)
+                sheet.text("Focus: \(focus) pt  ·  Selection rail: \(rail == 0 ? "none" : "\(rail) pt")",
+                           426, start + 185, size: 12, color: noteColor)
+            }
         }
-        sheet.text("RavenVoice: Raven (System)  /  Maccy: Raven appearance (opt-in)", 36, 1430, size: 12)
-        let image = sheet.context.makeImage()!
-        audit(image)
-        try sheet.save(image, to: URL(fileURLWithPath: CommandLine.arguments[1]))
+        try sheet.save(sheet.context.makeImage()!, to: URL(fileURLWithPath: CommandLine.arguments[1]))
     }
 }

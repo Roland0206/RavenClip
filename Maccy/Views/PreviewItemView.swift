@@ -7,6 +7,8 @@ struct PreviewItemView: View {
   var item: HistoryItemDecorator
   var searchQuery = ""
 
+  @Environment(\.ravenAppearancePalette) private var ravenPalette
+
   @ViewBuilder
   func previewImage(content: () -> some View) -> some View {
     content()
@@ -31,7 +33,7 @@ struct PreviewItemView: View {
           } else {
             previewImage {
               ZStack {
-                Color.gray.opacity(0.3)
+                (ravenPalette?.section ?? Color.gray.opacity(0.3))
                   .frame(
                     idealWidth: HistoryItemDecorator.previewImageSize.width,
                     idealHeight: HistoryItemDecorator.previewImageSize.height
@@ -45,7 +47,7 @@ struct PreviewItemView: View {
         } placeholder: {
           previewImage {
             ZStack {
-              Color.gray.opacity(0.3)
+              (ravenPalette?.section ?? Color.gray.opacity(0.3))
                 .frame(
                   idealWidth: HistoryItemDecorator.previewImageSize.width,
                   idealHeight: HistoryItemDecorator.previewImageSize.height
@@ -63,8 +65,19 @@ struct PreviewItemView: View {
       Spacer(minLength: 0)
 
       Divider()
+        .overlay {
+          if let ravenPalette { ravenPalette.frameEdge }
+        }
         .padding(.vertical)
 
+      metadata
+        .foregroundColor(ravenPalette?.mutedText)
+    }
+    .controlSize(.small)
+  }
+
+  private var metadata: some View {
+    Group {
       if let application = item.application {
         HStack(spacing: 3) {
           Text("Application", tableName: "PreviewItemView")
@@ -107,7 +120,6 @@ struct PreviewItemView: View {
         Text(String(item.numberOfCopies))
       }
     }
-    .controlSize(.small)
   }
 }
 
@@ -145,10 +157,12 @@ private struct PreviewTextView: NSViewRepresentable {
   let content: PreviewSearchContent
 
   @Default(.highlightMatch) private var highlightMatch
+  @Environment(\.ravenAppearancePalette) private var ravenPalette
 
   final class Coordinator {
     var content: PreviewSearchContent?
     var highlightMatch: HighlightMatch?
+    var textColor: NSColor?
     var updateID = 0
   }
 
@@ -178,15 +192,27 @@ private struct PreviewTextView: NSViewRepresentable {
   }
 
   func updateNSView(_ scrollView: NSScrollView, context: Context) {
-    guard context.coordinator.content != content || context.coordinator.highlightMatch != highlightMatch,
+    let textColor = ravenPalette.map { NSColor($0.text) } ?? .labelColor
+    let contentChanged = context.coordinator.content != content || context.coordinator.highlightMatch != highlightMatch
+    guard contentChanged || context.coordinator.textColor != textColor,
           let textView = scrollView.documentView as? NSTextView else { return }
 
     context.coordinator.content = content
     context.coordinator.highlightMatch = highlightMatch
+    context.coordinator.textColor = textColor
+    guard contentChanged else {
+      if let storage = textView.textStorage, storage.length > 0 {
+        storage.beginEditing()
+        storage.addAttribute(.foregroundColor, value: textColor, range: NSRange(location: 0, length: storage.length))
+        if highlightMatch == .color { applyHighlights(to: storage) }
+        storage.endEditing()
+      }
+      return
+    }
+
+    textView.textStorage?.setAttributedString(attributedText(textColor: textColor))
     context.coordinator.updateID += 1
     let updateID = context.coordinator.updateID
-    textView.textStorage?.setAttributedString(attributedText)
-
     DispatchQueue.main.async {
       guard context.coordinator.updateID == updateID else { return }
       if let firstMatchRange = content.firstMatchRange {
@@ -197,30 +223,34 @@ private struct PreviewTextView: NSViewRepresentable {
     }
   }
 
-  private var attributedText: NSAttributedString {
+  private func attributedText(textColor: NSColor) -> NSAttributedString {
     let bodyFont = NSFont.preferredFont(forTextStyle: .body)
     let attributedText = NSMutableAttributedString(
       string: content.text,
       attributes: [
         .font: bodyFont,
-        .foregroundColor: NSColor.labelColor
+        .foregroundColor: textColor
       ]
     )
-    for range in content.matchRanges {
-      let attributes: [NSAttributedString.Key: Any] = switch highlightMatch {
-      case .disabled:
-        [:]
-      case .color:
-        [.backgroundColor: NSColor.findHighlightColor, .foregroundColor: NSColor.black]
-      case .bold:
-        [.font: NSFontManager.shared.convert(bodyFont, toHaveTrait: .boldFontMask)]
-      case .italic:
-        [.font: NSFontManager.shared.convert(bodyFont, toHaveTrait: .italicFontMask)]
-      case .underline:
-        [.underlineStyle: NSUnderlineStyle.single.rawValue]
-      }
-      attributedText.addAttributes(attributes, range: range)
-    }
+    applyHighlights(to: attributedText)
     return attributedText
+  }
+
+  private func applyHighlights(to text: NSMutableAttributedString) {
+    let attributes: [NSAttributedString.Key: Any] = switch highlightMatch {
+    case .disabled:
+      [:]
+    case .color:
+      [.backgroundColor: NSColor.findHighlightColor, .foregroundColor: NSColor.black]
+    case .bold:
+      [.font: NSFontManager.shared.convert(NSFont.preferredFont(forTextStyle: .body), toHaveTrait: .boldFontMask)]
+    case .italic:
+      [.font: NSFontManager.shared.convert(NSFont.preferredFont(forTextStyle: .body), toHaveTrait: .italicFontMask)]
+    case .underline:
+      [.underlineStyle: NSUnderlineStyle.single.rawValue]
+    }
+    for range in content.matchRanges {
+      text.addAttributes(attributes, range: range)
+    }
   }
 }

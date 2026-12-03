@@ -115,11 +115,11 @@ struct ListItemView<Title: View, ID: Hashable>: View {
     .frame(minHeight: Popup.itemHeight)
     .id(id)
     .frame(maxWidth: .infinity, alignment: .leading)
-    .foregroundStyle(isSelected ? (ravenPalette?.text ?? .white) : .primary)
+    .foregroundStyle(ravenPalette?.text ?? (isSelected ? .white : .primary))
     // macOS 26 hovering needs a nontransparent background, even for unselected rows.
     .background(isSelected ? (ravenPalette?.selection ?? Color.accentColor.opacity(0.8)) : .white.opacity(0.001))
     .overlay(alignment: .leading) {
-      if isSelected, let ravenPalette {
+      if isSelected, let ravenPalette, ravenPalette.selectionRailWidth > 0 {
         Capsule()
           .fill(ravenPalette.accent)
           .frame(width: ravenPalette.selectionRailWidth)

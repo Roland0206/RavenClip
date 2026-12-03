@@ -88,6 +88,13 @@ struct StorageSettingsPane: View {
   }()
 
   var body: some View {
+    storageSections
+      .maccySettingsSectionBackground(inset: 8)
+      .maccySettingsStyle()
+  }
+
+  @ViewBuilder
+  private var storageSections: some View {
     if let archiveStore {
       Settings.Container(contentWidth: 450) {
         saveSection
@@ -111,7 +118,7 @@ struct StorageSettingsPane: View {
       Toggle(isOn: $viewModel.saveText) { Text("Text", tableName: "StorageSettings") }
       Text("SaveDescription", tableName: "StorageSettings")
         .controlSize(.small)
-        .foregroundStyle(.secondary)
+        .maccySettingsMutedText(fallback: .secondary)
       Toggle(isOn: $recognizeTextInImages) { Text("RecognizeTextInImages", tableName: "StorageSettings") }
         .help(Text("RecognizeTextInImagesTooltip", tableName: "StorageSettings"))
     }
@@ -126,7 +133,7 @@ struct StorageSettingsPane: View {
         Stepper("", value: $size, in: 1...999).labelsHidden()
         Text(Storage.shared.size)
           .controlSize(.small)
-          .foregroundStyle(.secondary)
+          .maccySettingsMutedText(fallback: .secondary)
           .help(Text("CurrentSizeTooltip", tableName: "StorageSettings"))
       }
     }
@@ -184,7 +191,7 @@ struct StorageSettingsPane: View {
     Settings.Section(label: { Text("Retention", tableName: "StorageSettings") }) {
       Text("Limits apply to unpinned items. Pinned items are kept until you delete them.", tableName: "StorageSettings")
         .controlSize(.small)
-        .foregroundStyle(.secondary)
+        .maccySettingsMutedText(fallback: .secondary)
       retentionPicker("Plain text", selection: $plainTextRetention)
       retentionPicker("Rich text & web content", selection: $richTextAndWebContentRetention)
       retentionPicker("Images", selection: $imageRetention)

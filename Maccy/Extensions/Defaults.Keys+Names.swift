@@ -115,6 +115,9 @@ extension Defaults.Keys {
   static let popupPosition = Key<PopupPosition>("popupPosition", default: .cursor, suite: preferencesSuite)
   static let popupRecentPageSize = Key<Int>("popupRecentPageSize", default: 200, suite: preferencesSuite)
   static let popupScreen = Key<Int>("popupScreen", default: 0, suite: preferencesSuite)
+  // An unset theme still follows the legacy switch; explicit Native overrides it.
+  static let maccyTheme = Key<MaccyTheme?>("maccyTheme", default: nil, suite: preferencesSuite)
+  static let maccyAppearanceMode = Key<MaccyAppearanceMode>("maccyAppearanceMode", default: .system, suite: preferencesSuite)
   static let useRavenAppearance = Key<Bool>("useRavenAppearance", default: false, suite: preferencesSuite)
   static let previewDelay = Key<Int>("previewDelay", default: 200, suite: preferencesSuite)
   static let autoOpenPreview = Key<Bool>("autoOpenPreview", default: true, suite: preferencesSuite)

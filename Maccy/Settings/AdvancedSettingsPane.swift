@@ -14,21 +14,21 @@ struct AdvancedSettingsPane: View {
       }
       Text("TurnOffDescription", tableName: "AdvancedSettings")
         .fixedSize(horizontal: false, vertical: true)
-        .foregroundStyle(.gray)
+        .maccySettingsMutedText()
         .controlSize(.small)
       Text("TurnOffShellScript", tableName: "AdvancedSettings")
         .fixedSize(horizontal: false, vertical: true)
-        .foregroundStyle(.gray)
+        .maccySettingsMutedText()
         .font(.system(size: 11, design: .monospaced))
         .controlSize(.small)
         .padding(.vertical, 2)
       Text("TurnOffViaMenuIconDescription", tableName: "AdvancedSettings")
         .fixedSize(horizontal: false, vertical: true)
-        .foregroundStyle(.gray)
+        .maccySettingsMutedText()
         .controlSize(.small)
       Text("TurnOffNextShellScript", tableName: "AdvancedSettings")
         .fixedSize(horizontal: false, vertical: true)
-        .foregroundStyle(.gray)
+        .maccySettingsMutedText()
         .font(.system(size: 11, design: .monospaced))
         .controlSize(.small)
         .padding(.vertical, 2)
@@ -57,7 +57,7 @@ struct AdvancedSettingsPane: View {
       }
       Text("ImportExportDescription", tableName: "AdvancedSettings")
         .fixedSize(horizontal: false, vertical: true)
-        .foregroundStyle(.gray)
+        .maccySettingsMutedText()
         .controlSize(.small)
       if let importExportStatus {
         Text(importExportStatus)
@@ -68,6 +68,8 @@ struct AdvancedSettingsPane: View {
     }
     .frame(minWidth: 350, maxWidth: 450)
     .padding()
+    .maccySettingsSectionBackground(inset: 8)
+    .maccySettingsStyle()
   }
 
   private func importOldMaccyHistory() {

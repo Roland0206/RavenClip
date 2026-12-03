@@ -52,6 +52,7 @@ class FloatingPanel<Content: View>: NSPanel, NSWindowDelegate {
 
     self.statusBarButton = statusBarButton
     self.identifier = NSUserInterfaceItemIdentifier(identifier)
+    ThemeWindows.shared.track(self)
 
     Defaults[.windowSize] = contentRect.size
     delegate = self

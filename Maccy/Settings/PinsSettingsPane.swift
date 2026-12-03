@@ -140,6 +140,7 @@ struct PinsSettingsPane: View {
           PinValueView(item: item)
         }
       }
+      .maccySettingsListSurface()
       .onAppear {
         availablePins = appState.history.availablePins
       }
@@ -153,11 +154,13 @@ struct PinsSettingsPane: View {
       }
 
       Text("PinCustomizationDescription", tableName: "PinsSettings")
-        .foregroundStyle(.gray)
+        .maccySettingsMutedText()
         .controlSize(.small)
     }
     .frame(minWidth: 500, minHeight: 400)
     .padding()
+    .maccySettingsSectionBackground(inset: 8)
+    .maccySettingsStyle(themesText: false)
   }
 }
 

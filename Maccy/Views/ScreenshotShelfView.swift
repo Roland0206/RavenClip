@@ -4,6 +4,9 @@ struct ScreenshotShelfView: View {
   static let copyLatestShortcut = KeyboardShortcut("s", modifiers: [.command, .option])
 
   @Environment(AppState.self) private var appState
+  @Environment(\.ravenAppearancePalette) private var ravenPalette
+  @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+  @Environment(\.colorSchemeContrast) private var contrast
   @State private var shelf = ScreenshotShelf.shared
   @State private var copyFailed = false
 
@@ -13,42 +16,34 @@ struct ScreenshotShelfView: View {
       if !rows.isEmpty {
         Text("Temporary Screenshots")
           .font(.caption)
-          .foregroundStyle(.secondary)
+          .themedForeground(ravenPalette?.mutedText, fallback: .secondary)
           .accessibilityAddTraits(.isHeader)
         ForEach(rows) { entry in
           HStack {
             Image(systemName: "camera.viewfinder")
+              .foregroundColor(ravenPalette?.accent)
               .accessibilityHidden(true)
             Text(entry.file.url.deletingPathExtension().lastPathComponent)
+              .foregroundColor(ravenPalette?.text)
               .lineLimit(1)
               .truncationMode(.middle)
             Spacer(minLength: 4)
-            Button {
-              Task {
-                if await shelf.copy(entry) {
-                  appState.popup.close()
-                } else {
-                  copyFailed = true
-                }
-              }
-            } label: {
-              HStack(spacing: 4) {
-                Text("Copy")
-                if entry == rows.first {
-                  Text(verbatim: "⌥⌘S").foregroundStyle(.secondary)
-                }
-              }
-            }
-            .keyboardShortcut(entry == rows.first ? Self.copyLatestShortcut : nil)
-            .accessibilityLabel(Text("Copy \(entry.file.url.lastPathComponent)"))
-            .help(entry == rows.first ? Text("Copy screenshot (⌥⌘S)") : Text("Copy screenshot"))
-            .controlSize(.small)
+            copyButton(entry, isLatest: entry == rows.first)
           }
         }
       }
     }
     .padding(.horizontal, Popup.horizontalSeparatorPadding)
     .padding(.vertical, rows.isEmpty ? 0 : Popup.verticalSeparatorPadding)
+    .background {
+      if !rows.isEmpty, let ravenPalette {
+        let shape = RoundedRectangle(cornerRadius: Popup.cornerRadius, style: .continuous)
+        shape.fill(ravenPalette.section)
+          .overlay { shape.strokeBorder(ravenPalette.frameEdge, lineWidth: ravenPalette.outlineWidth) }
+          .allowsHitTesting(false)
+          .accessibilityHidden(true)
+      }
+    }
     .alert("Couldn't copy screenshot", isPresented: $copyFailed) {
       Button("OK", role: .cancel) {}
     } message: {
@@ -56,6 +51,49 @@ struct ScreenshotShelfView: View {
     }
     .onChange(of: rows.count) {
       appState.popup.needsResize = true
+    }
+  }
+
+  private var allowsGlassCopyButton: Bool {
+    if #available(macOS 26.0, *) {
+      ravenPalette != nil && !reduceTransparency && contrast != .increased
+    } else {
+      false
+    }
+  }
+
+  @ViewBuilder
+  private func copyButton(_ entry: ScreenshotShelfEntries.Entry, isLatest: Bool) -> some View {
+    let useGlass = allowsGlassCopyButton
+    let button = Button {
+      Task {
+        if await shelf.copy(entry) {
+          appState.popup.close()
+        } else {
+          copyFailed = true
+        }
+      }
+    } label: {
+      HStack(spacing: 4) {
+        Text("Copy")
+          .foregroundColor(useGlass ? nil : ravenPalette?.text)
+        if isLatest {
+          Text(verbatim: "⌥⌘S")
+            .themedForeground(useGlass ? nil : ravenPalette?.mutedText, fallback: .secondary)
+        }
+      }
+    }
+    .keyboardShortcut(isLatest ? Self.copyLatestShortcut : nil)
+    .accessibilityLabel(Text("Copy \(entry.file.url.lastPathComponent)"))
+    .help(isLatest ? Text("Copy screenshot (⌥⌘S)") : Text("Copy screenshot"))
+    .controlSize(.small)
+
+    if #available(macOS 26.0, *), useGlass {
+      button.buttonStyle(.glass)
+    } else if ravenPalette != nil {
+      button.buttonStyle(.bordered)
+    } else {
+      button
     }
   }
 }

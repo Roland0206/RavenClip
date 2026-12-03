@@ -27,29 +27,96 @@ final class AppearanceSettingsPaneTests: XCTestCase {
     XCTAssertEqual(OpenPreferencesWarningView(showFooter: false).warningOpacity, 1)
   }
 
-  func testRavenAppearanceDefaultsToNative() {
+  func testMaccyThemeCurrentFallsBackToLegacyUntilExplicitlySelected() {
+    let previousTheme = Defaults[.maccyTheme]
+    let previousLegacySwitch = Defaults[.useRavenAppearance]
+    defer {
+      Defaults[.maccyTheme] = previousTheme
+      Defaults[.useRavenAppearance] = previousLegacySwitch
+    }
+
     XCTAssertFalse(Defaults.Keys.useRavenAppearance.defaultValue)
+    XCTAssertNil(Defaults.Keys.maccyTheme.defaultValue)
+    Defaults.reset(.maccyTheme)
+    Defaults.reset(.useRavenAppearance)
+    XCTAssertEqual(MaccyTheme.current, .native)
+    Defaults[.useRavenAppearance] = true
+    XCTAssertEqual(MaccyTheme.current, .raven)
+    XCTAssertNil(Defaults[.maccyTheme])
+
+    MaccyTheme.current = .native
+    XCTAssertEqual(Defaults[.maccyTheme], .native)
+    XCTAssertEqual(MaccyTheme.current, .native)
+    MaccyTheme.current = .fjord
+    Defaults[.useRavenAppearance] = false
+    XCTAssertEqual(Defaults[.maccyTheme], .fjord)
+    XCTAssertEqual(MaccyTheme.current, .fjord)
+  }
+
+  func testMaccyThemeEffectiveModePreservesPreferenceForAdaptiveThemes() {
+    let previousMode = Defaults[.maccyAppearanceMode]
+    defer { Defaults[.maccyAppearanceMode] = previousMode }
+
+    XCTAssertEqual(Defaults.Keys.maccyAppearanceMode.defaultValue, .system)
+    XCTAssertEqual(MaccyTheme.allCases.filter(\.supportsAppearance), [.native, .raven, .fjord, .paper])
+    for mode in MaccyAppearanceMode.allCases {
+      Defaults[.maccyAppearanceMode] = mode
+      for theme in MaccyTheme.allCases {
+        XCTAssertEqual(theme.effectiveMode(Defaults[.maccyAppearanceMode]), theme.supportsAppearance ? mode : .dark)
+      }
+      XCTAssertEqual(Defaults[.maccyAppearanceMode], mode)
+    }
+  }
+
+  func testRavenAppearancePaletteMatchesPresetSurfaces() throws {
+    let variants: [(MaccyTheme, ColorScheme, UInt32)] = [
+      (.raven, .light, 0xF8F6FD), (.raven, .dark, 0x171923),
+      (.fjord, .light, 0xF1F7F7), (.fjord, .dark, 0x122126),
+      (.paper, .light, 0xFBF7EF), (.paper, .dark, 0x241F1A),
+      (.ghostTypeCharcoal, .light, 0x2B2F37), (.ghostTypeCharcoal, .dark, 0x2B2F37),
+      (.brownPlum, .light, 0x2C2327), (.brownPlum, .dark, 0x2C2327),
+    ]
+    for (theme, scheme, expectedSurface) in variants {
+      let palette = RavenAppearancePalette(theme: theme, colorScheme: scheme, contrast: .standard)
+      let rgb = try XCTUnwrap(NSColor(palette.surface).usingColorSpace(.sRGB))
+      let channels = [rgb.redComponent, rgb.greenComponent, rgb.blueComponent]
+      let actualSurface = channels.reduce(UInt32.zero) { ($0 << 8) | UInt32(($1 * 255).rounded()) }
+      XCTAssertEqual(actualSurface, expectedSurface, "\(theme) \(scheme)")
+    }
   }
 
   func testRavenSearchOutlineDistinguishesFocusWithoutColor() {
     let standard = RavenAppearancePalette(colorScheme: .light, contrast: .standard)
     let increased = RavenAppearancePalette(colorScheme: .light, contrast: .increased)
 
-    XCTAssertGreaterThan(standard.searchOutlineWidth(isFocused: true), standard.searchOutlineWidth(isFocused: false))
-    XCTAssertGreaterThan(increased.searchOutlineWidth(isFocused: true), increased.searchOutlineWidth(isFocused: false))
-    XCTAssertGreaterThan(increased.searchOutlineWidth(isFocused: true), standard.searchOutlineWidth(isFocused: true))
-    XCTAssertGreaterThan(increased.selectionRailWidth, standard.selectionRailWidth)
+    XCTAssertEqual(standard.searchOutlineWidth(isFocused: false), 0.5)
+    XCTAssertEqual(standard.searchOutlineWidth(isFocused: true), 1)
+    XCTAssertEqual(increased.searchOutlineWidth(isFocused: false), 2)
+    XCTAssertEqual(increased.searchOutlineWidth(isFocused: true), 3)
+    XCTAssertEqual(standard.selectionRailWidth, 0)
+    XCTAssertEqual(increased.selectionRailWidth, 3)
+    XCTAssertNotEqual(standard.selection, increased.selection)
   }
 
-  func testRavenSelectionAndSearchChromeMeetContrastThresholds() throws {
-    for scheme in [ColorScheme.light, .dark] {
-      for contrast in [ColorSchemeContrast.standard, .increased] {
-        let palette = RavenAppearancePalette(colorScheme: scheme, contrast: contrast)
-        XCTAssertGreaterThanOrEqual(try contrastRatio(palette.text, palette.selection), 4.5)
-        XCTAssertGreaterThanOrEqual(try contrastRatio(palette.text, palette.field), 4.5)
-        XCTAssertGreaterThanOrEqual(try contrastRatio(palette.accent, palette.selection), 3)
-        XCTAssertGreaterThanOrEqual(try contrastRatio(palette.accent, palette.field), 3)
-        XCTAssertGreaterThanOrEqual(try contrastRatio(palette.edge, palette.field), 3)
+  func testRavenAppearancePaletteSelectionAndSearchMeetContrastThresholds() throws {
+    for theme in MaccyTheme.allCases where theme != .native {
+      for scheme in [ColorScheme.light, .dark] {
+        for contrast in [ColorSchemeContrast.standard, .increased] {
+          let palette = RavenAppearancePalette(theme: theme, colorScheme: scheme, contrast: contrast)
+          let variant = "\(theme) \(scheme) \(contrast)"
+          XCTAssertGreaterThanOrEqual(try contrastRatio(palette.text, palette.selection), 4.5, variant)
+          XCTAssertGreaterThanOrEqual(try contrastRatio(palette.text, palette.field), 4.5, variant)
+          XCTAssertGreaterThanOrEqual(try contrastRatio(palette.mutedText, palette.section), 4.5, variant)
+          XCTAssertGreaterThanOrEqual(
+            try contrastRatio(palette.searchOutlineColor(isFocused: true), palette.field), 3, variant
+          )
+          if contrast == .increased {
+            XCTAssertGreaterThanOrEqual(try contrastRatio(palette.accent, palette.selection), 3, variant)
+            XCTAssertGreaterThanOrEqual(
+              try contrastRatio(palette.searchOutlineColor(isFocused: false), palette.field), 3, variant
+            )
+          }
+        }
       }
     }
   }

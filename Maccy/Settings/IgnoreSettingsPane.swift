@@ -18,6 +18,7 @@ struct IgnoreSettingsPane: View {
     }
     .frame(maxWidth: 500, minHeight: 400)
     .padding()
+    .maccySettingsStyle(themesText: false)
   }
 }
 

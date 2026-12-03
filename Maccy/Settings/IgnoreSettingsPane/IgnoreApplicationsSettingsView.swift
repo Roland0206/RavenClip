@@ -28,7 +28,9 @@ struct IgnoreApplicationsSettingsView: View {
             ).frame(height: 32).padding(.horizontal, 5)
           }
         }
-      }.onDeleteCommand {
+      }
+      .maccySettingsListSurface()
+      .onDeleteCommand {
         remove(selection)
       }
 
@@ -75,9 +77,11 @@ struct IgnoreApplicationsSettingsView: View {
 
       Text("IgnoredAppsDescription", tableName: "IgnoreSettings")
         .fixedSize(horizontal: false, vertical: true)
-        .foregroundStyle(.gray)
+        .maccySettingsMutedText()
         .controlSize(.small)
-    }.padding()
+    }
+    .padding()
+    .maccySettingsSectionBackground(inset: 4)
   }
 
   private func remove(_ app: String?) {
